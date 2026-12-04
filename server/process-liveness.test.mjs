@@ -1,0 +1,4 @@
+import{test}from'node:test';import assert from'node:assert/strict';import{isProcessRunning}from'./process-liveness.mjs';
+test('a PID reused after its lock timestamp is not treated as the lock owner',()=>{let observed;const active=isProcessRunning(42,{platform:'win32',before:1000,probe:()=>true,windowsProbe:(pid,before)=>{observed={pid,before};return false}});assert.equal(active,false);assert.deepEqual(observed,{pid:42,before:1000})});
+test('an uncheckable lock owner remains protected',()=>assert.equal(isProcessRunning(42,{platform:'win32',before:1000,windowsProbe:()=>{throw Error('access denied')}}),true));
+test('without lock identity metadata, existing process behavior is preserved',()=>assert.equal(isProcessRunning(42,{platform:'win32',probe:()=>true}),true));

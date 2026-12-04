@@ -1,0 +1,7 @@
+import test from'node:test';import assert from'node:assert/strict';import{assertScopePublication}from'./scope-content-preflight.mjs';
+const row={mode:'model',horses:[{rank:1,no:1,name:'A'},{rank:2,no:2,name:'B'}]},snapshot={contentPolicyVersion:2,status:'ready',factsSignature:'fixed',date:'2099-01-01',scope:'foreign',rows:[row],slides:[[row]]},m={...snapshot,raceCount:1,images:[{}],expiresAt:'2099-01-01T12:00:00Z'};
+test('valid selected analysis passes independently of complete country coverage',()=>assert.equal(assertScopePublication(m,{...snapshot,contentComplete:false}).status,'passed'));
+test('an old cached manifest cannot bypass the new policy',()=>assert.throws(()=>assertScopePublication({...m,contentPolicyVersion:1},snapshot),/revision/));
+test('blank artwork is blocked before any network publication',()=>assert.throws(()=>assertScopePublication(m,{...snapshot,rows:[{mode:'program_only'}],slides:[[{mode:'program_only'}]]}),/empty/));
+test('private preview and expired source never become publishable',()=>{assert.throws(()=>assertScopePublication(m,{...snapshot,previewOnly:true}),/preview/);assert.throws(()=>assertScopePublication({...m,expiresAt:'2000-01-01'},snapshot),/expired/)});
+test('changed image coverage and changed facts are rejected',()=>{assert.throws(()=>assertScopePublication({...m,images:[]},snapshot),/coverage/);assert.throws(()=>assertScopePublication({...m,factsSignature:'different'},snapshot),/identity/)});

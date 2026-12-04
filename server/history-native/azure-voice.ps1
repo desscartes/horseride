@@ -5,6 +5,7 @@
  [string]$PreviewVoice,
  [string]$NarrationDay,
  [switch]$DescribeVoice,
+ [switch]$ValidateOnly,
  [string]$PolicyPath,
  [string]$UsageDirectory
 )
@@ -35,15 +36,28 @@ if($PreviewVoice){
 }
 if($policy.rejectedVoices -and $selectedVoice -in @($policy.rejectedVoices)){throw 'Kullanıcı tarafından reddedilen anlatıcıyla yeni ses üretimi kapatıldı; Türkçe önizleme sesi seçilmeli.'}
 if($DescribeVoice){@{voice=$selectedVoice;day=$selectedDay;mode=$policy.voiceMode;timezone='Europe/Istanbul'}|ConvertTo-Json;return}
-$config=Get-Content -LiteralPath $CredentialPath -Raw|ConvertFrom-Json
-if($config.resourceId -ne $policy.resourceId -or $config.region -notmatch '^[a-z0-9]+$'){throw 'Kaynak kimliği veya bölge eşleşmedi.'}
 $ssml=[IO.File]::ReadAllText($SsmlPath)
 if([int]$policy.monthlyCharacterCap -lt 1 -or [int]$policy.monthlyCharacterCap -gt 100000){throw 'Deneme kotası sınırı geçersiz.'}
 $settings=[Xml.XmlReaderSettings]::new();$settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$settings.XmlResolver=$null
 $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($ssml),$settings)
 try{$xml=[Xml.XmlDocument]::new();$xml.XmlResolver=$null;$xml.Load($reader)}finally{$reader.Dispose()}
 $voices=$xml.GetElementsByTagName('voice')
-if($voices.Count -ne 1 -or $voices[0].GetAttribute('name') -ne $selectedVoice -or $xml.GetElementsByTagName('audio').Count){throw 'SSML ses politikasıyla eşleşmedi.'}
+$englishVoice=if($selectedVoice -eq 'tr-TR-EmelNeural'){'en-US-AriaNeural'}else{'en-US-GuyNeural'}
+if($voices.Count -lt 1 -or $voices.Count -gt 9 -or $voices[0].GetAttribute('name') -ne $selectedVoice -or $xml.GetElementsByTagName('audio').Count){throw 'SSML voice policy mismatch.'}
+$foreignChars=0;$foreignCount=0
+foreach($item in $voices){
+ $name=$item.GetAttribute('name')
+ if($name -eq $selectedVoice){continue}
+ if($name -ne $englishVoice){throw 'Unapproved or wrong-gender secondary voice.'}
+ $value=$item.InnerText.Trim()
+ if($value.Length -gt 60 -or -not [regex]::IsMatch($value,"^[A-Za-z .'-]+$",[Text.RegularExpressions.RegexOptions]::CultureInvariant)){throw 'Only short source-reviewed English names may use secondary voice.'}
+ $foreignChars+=$value.Length;$foreignCount++
+}
+if($foreignCount -gt 3 -or $foreignChars -gt 120 -or $foreignChars -gt [Math]::Max(1,$xml.DocumentElement.InnerText.Length)*0.12){throw 'Foreign-name voice exceeds bounded share.'}
+if($ValidateOnly){@{status='validated_without_synthesis';primaryVoice=$selectedVoice;secondaryVoice=$englishVoice;foreignNames=$foreignCount;quotaReserved=$false}|ConvertTo-Json;return}
+$config=Get-Content -LiteralPath $CredentialPath -Raw|ConvertFrom-Json
+if($config.resourceId -ne $policy.resourceId -or $config.region -notmatch '^[a-z0-9]+$'){throw 'Kaynak kimliği veya bölge eşleşmedi.'}
+
 $month=Get-Date -Format 'yyyy-MM';$ledgerPath=Join-Path $UsageDirectory ('azure-usage-'+$month+'.json')
 $ledger=@{month=$month;reserved=0}
 if(Test-Path -LiteralPath $ledgerPath){$ledger=Get-Content -LiteralPath $ledgerPath -Raw|ConvertFrom-Json}

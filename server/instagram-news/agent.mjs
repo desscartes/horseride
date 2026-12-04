@@ -19,6 +19,11 @@ const root = 'data/instagram'
 const signature = facts => sha(JSON.stringify(facts.races))
 const newsSignature = cards => sha(JSON.stringify({ races: cards?.races ?? null, method: cards?.method ?? null, trainedThrough: cards?.trainedThrough ?? null }))
 const citySlug = city => city.toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')
+export function earlyProgramRetryDue(attempt, now = Date.now()) {
+  const attemptedAt = Date.parse(attempt?.at)
+  const cooldown = attempt?.status === 'started' ? 25 * 60000 : 5 * 60000
+  return !Number.isFinite(attemptedAt) || now - attemptedAt >= cooldown
+}
 
 export async function runEditorialAgent({ day, report, config }) {
   const cycleStarted=Date.now()
@@ -38,19 +43,20 @@ export async function runEditorialAgent({ day, report, config }) {
   let program = null
   try { program = await json(programPath) }
   catch (error) { if (error.code !== 'ENOENT') throw error }
-  if (!program?.meetings?.length && localHour >= 7) {
+  if (!program?.meetings?.length && localHour >= 1) {
     const attemptPath = `${root}/early-program-${day}.json`
     let attempt = null
     try { attempt = await json(attemptPath) }
     catch (error) { if (error.code !== 'ENOENT') throw error }
-    if (!attempt || Date.now() - Date.parse(attempt.at) >= 45 * 60000) {
-      await writeFile(attemptPath, JSON.stringify({ at: new Date().toISOString() }))
+    if (earlyProgramRetryDue(attempt)) {
+      await writeFile(attemptPath, JSON.stringify({ at: new Date().toISOString(), status: 'started' }))
       try {
         await exec(process.execPath, ['--use-system-ca', 'server/program-refresh.mjs', day], {
-          env: { ...process.env, HORSERIDE_PROGRAM_ONLY: '1' }, windowsHide: true, timeout: 240000, maxBuffer: 20000,
+          env: { ...process.env, HORSERIDE_PROGRAM_ONLY: '1' }, windowsHide: true, timeout: 900000, maxBuffer: 20000,
         })
         program = await json(programPath)
       } catch (error) {
+        await writeFile(attemptPath, JSON.stringify({ at: new Date().toISOString(), status: 'failed' }))
         report.blocked.push({ reason: 'official_program_early_refresh_failed', detail: String(error.message).slice(0, 120) })
       }
     }

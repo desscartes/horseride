@@ -3,7 +3,7 @@ import { racingCountry } from '../foreign-data.mjs'
 
 const asNumber = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null
 
-export function buildCityModelFacts(program, city, activeModel, { now = new Date().toISOString() } = {}) {
+export function buildCityModelFacts(program, city, activeModel, { now = new Date().toISOString(), allowPartial = false } = {}) {
   const facts = buildCityFacts(program, city, { now })
   if (!facts || !activeModel?.enabled || !activeModel.method || !/^\d{4}-\d{2}-\d{2}$/.test(activeModel.trainedThrough ?? '') || activeModel.trainedThrough >= program.date) return null
   const country = racingCountry(city) ?? 'TR'
@@ -41,7 +41,7 @@ export function buildCityModelFacts(program, city, activeModel, { now = new Date
     }
   })
   const rankedRaces = races.filter(race => race.ranked).length
-  return rankedRaces >= 2 ? {
+  return rankedRaces >= (allowPartial ? 1 : 2) ? {
     city, country, date: program.date, fetchedAt: facts.fetchedAt, sourceUrl: facts.sourceUrl,
     method: activeModel.method, trainedThrough: activeModel.trainedThrough,
     rankedRaces, totalRaces: facts.totalRaces, races,

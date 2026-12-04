@@ -30,7 +30,7 @@ const ownership={pid:process.pid,startedAt:new Date().toISOString(),heartbeatAt:
 writeFileSync(lock, JSON.stringify(ownership), { flag: 'wx' })
 const port = Number(process.env.PORT || 8788)
 let api, worker, snapshotWorker, stopping = false
-let healthFailures=0,apiCheckPending=false,lastHealthyAt=null
+let healthFailures=0,apiCheckPending=false,lastHealthyAt=null,apiStartedAt=0,apiRestartPending=false
 let activeAnalyses=0,lastReloadRequest=null
 let lastSnapshotStart = 0
 let snapshotStarting = false
@@ -74,17 +74,18 @@ async function ensureApi() {
       }
     }
     const addresses=[...new Set(Object.values(networkInterfaces()).flat().filter(a=>a&&!a.internal&&a.family==='IPv4').map(a=>a.address))]
-    const status={checkedAt:new Date().toISOString(),pid:process.pid,apiHealthy:ok,lastHealthyAt,consecutiveFailures:healthFailures,apiPid:api?.pid||null,phoneHealthUrls:addresses.map(a=>`http://${a}:${port}/api/health`)}
+    const status={checkedAt:new Date().toISOString(),pid:process.pid,apiHealthy:ok,lastHealthyAt,consecutiveFailures:healthFailures,apiPid:api?.pid||null,apiStartedAt:apiStartedAt?new Date(apiStartedAt).toISOString():null,apiRestartPending,phoneHealthUrls:addresses.map(a=>`http://${a}:${port}/api/health`)}
     writeFileSync(resolve(directory,'service-health.json'),JSON.stringify(status,null,2))
-    if(shouldRestartOwnedApi({owned:Boolean(api),healthy:ok,failures:healthFailures})){
-      log('Owned API failed three health checks; restarting')
-      api.kill();return
+    if(shouldRestartOwnedApi({owned:Boolean(api)&&!apiRestartPending,healthy:ok,failures:healthFailures,startedAt:apiStartedAt})){
+      log('Owned API failed sustained health checks after startup grace; restarting')
+      apiRestartPending=true;api.kill();return
     }
     if(api||ok||await portOccupied())return
+    healthFailures=0;apiStartedAt=Date.now();apiRestartPending=false
     api=launch('server/index.mjs')
     log(`API started PID ${api.pid}`)
     api.on('exit',code=>{
-      log(`API exited ${code}; will retry`);api=null
+      log(`API exited ${code}; will retry`);api=null;healthFailures=0;apiRestartPending=false
       if(!stopping)setTimeout(()=>void ensureApi().catch(error=>log(`API restart failed: ${error.message}`)),1000)
     })
   }finally{apiCheckPending=false}

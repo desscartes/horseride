@@ -24,7 +24,7 @@ function horseEvidence(horse, race, day) {
     && normalize(prior.surface) === normalize(race.surface)
     && distance(prior.distance) === distance(race.distance)
   const form = positions.length
-    ? `Son ${positions.length} görünür sonuçta ${topThree} kez ilk üçte.`
+    ? `Son ${positions.length} kayıtlı yarışında ${topThree} kez ilk üçte.`
     : 'Sonuç dizisi kaydı yok.'
   const lastRun = prior
     ? sameCourse
@@ -48,11 +48,11 @@ function horseEvidence(horse, race, day) {
 
 export function buildRaceCardFacts(program, city, activeModel, options = {}) {
   const model = buildCityModelFacts(program, city, activeModel, options)
-  if (!model || model.rankedRaces !== model.totalRaces) return null
+  if (!model || (!options.allowPartial && model.rankedRaces !== model.totalRaces)) return null
   const races = model.races.map(item => {
     const race = program.races.find(row => row.city === city && Number(row.no) === item.raceNo)
     if (!race || race.rankingSource !== 'local_trained_model' || race.rankingMethod !== model.method || race.rankingCountry !== model.country) return null
-    const horses = race.horses.filter(horse => !horse.outOfRace && Number.isFinite(Number(horse.rankingScore)))
+    const horses = race.horses.filter(horse => !horse.outOfRace && horse.rankingScore !== null && horse.rankingScore !== undefined && horse.rankingScore !== '' && Number.isFinite(Number(horse.rankingScore)))
       .sort((a, b) => Number(b.rankingScore) - Number(a.rankingScore) || Number(a.no) - Number(b.no))
       .slice(0, 4)
     if (horses.length < 2) return null
@@ -64,6 +64,7 @@ export function buildRaceCardFacts(program, city, activeModel, options = {}) {
       leadSignal, leadMargin: Number.isFinite(leadMargin) ? Math.max(0, leadMargin) : 0,
       horses: horses.map((horse, index) => ({ rank: index + 1, no: Number(horse.no), name: cleanHorseName(horse.name), ...horseEvidence(horse, race, program.date) })) }
   })
-  if (races.some(item => !item)) return null
-  return { city, country: model.country, date: model.date, fetchedAt: model.fetchedAt, sourceUrl: model.sourceUrl, trainedThrough: model.trainedThrough, method: model.method, totalRaces: races.length, races }
+  if ((!options.allowPartial && races.some(item => !item)) || !races.some(Boolean)) return null
+  const validRaces = races.filter(Boolean)
+  return { city, country: model.country, date: model.date, fetchedAt: model.fetchedAt, sourceUrl: model.sourceUrl, trainedThrough: model.trainedThrough, method: model.method, totalRaces: validRaces.length, races: validRaces }
 }

@@ -1,0 +1,7 @@
+import{spawn}from'node:child_process';import{mkdirSync,openSync,closeSync,writeFileSync}from'node:fs';
+const root='D:/Apps/HorseRide',url='http://127.0.0.1:11436';
+try{const r=await fetch(url+'/api/tags',{signal:AbortSignal.timeout(1500)});if(r.ok){console.log('{"status":"existing_local_editor_service","cpuOnly":true}');process.exit(0)}}catch{}
+mkdirSync(root+'/data/maintenance/local-history-editor',{recursive:true});const fd=openSync(root+'/data/maintenance/local-history-editor/service.log','a');
+const p=spawn('D:/Tools/Ollama/ollama.exe',['serve'],{windowsHide:true,detached:true,stdio:['ignore',fd,fd],env:{...process.env,OLLAMA_HOST:'127.0.0.1:11436',OLLAMA_MODELS:'D:/Models/HorseRide',OLLAMA_NO_CLOUD:'1',OLLAMA_NUM_PARALLEL:'1',OLLAMA_MAX_LOADED_MODELS:'1',OLLAMA_KEEP_ALIVE:'30m',CUDA_VISIBLE_DEVICES:'-1',HIP_VISIBLE_DEVICES:'-1',OLLAMA_VULKAN:'false',OLLAMA_CONTEXT_LENGTH:'8192'}});p.on('error',e=>console.error(e.code));p.unref();closeSync(fd);
+writeFileSync(root+'/data/maintenance/local-history-editor/service-owner.json',JSON.stringify({pid:p.pid,endpoint:url,cpuOnly:true,model:'qwen3:4b-instruct',cloud:false,startedAt:new Date().toISOString()}));
+for(let i=0;i<25;i++){try{const r=await fetch(url+'/api/tags',{signal:AbortSignal.timeout(1000)});if(r.ok){console.log('{"status":"started_local_editor_service","cpuOnly":true}');process.exit(0)}}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error('Dedicated CPU editor service failed to become ready');

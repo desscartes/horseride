@@ -1,4 +1,4 @@
-param([ValidateSet('Prepare','Publish','Verify')][string]$Mode='Prepare',[ValidatePattern('^[a-z0-9-]{1,90}$')][string]$PublicationId='introduction-v1')
+﻿param([ValidateSet('Prepare','Publish','Verify')][string]$Mode='Prepare',[ValidatePattern('^[a-z0-9-]{1,90}$')][string]$PublicationId='introduction-v1')
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
 Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
@@ -44,6 +44,34 @@ try{
  $entry=$null
  if(Test-Path -LiteralPath $ledgerPath){$entry=Get-Content -LiteralPath $ledgerPath -Raw -Encoding UTF8 | ConvertFrom-Json;if($entry.manifestHash -ne $manifestHash){throw 'Existing publication content changed'}}
  if($entry -and $entry.status -eq 'publishing_unknown'){throw 'Previous publish outcome requires reconciliation; do not retry automatically'}
+ $reservedStatuses=@('container_created','ready','publishing_unknown','published','published_verified')
+ $ownsFeedSlot=$entry -and $entry.status -in $reservedStatuses
+ if($Mode -ne 'Verify' -and $manifest.kind -eq 'historical_reel'){
+  $quality=& 'D:\Tools\node-v24.15.0-win-x64\node.exe' '--use-system-ca' 'D:\Apps\HorseRide\server\history-final-quality.mjs' $directory
+  if($LASTEXITCODE -ne 0){throw 'Historical video requires current approved story, voice, pronunciation, audio and visual reviews'}
+ }
+ if($Mode -ne 'Verify' -and -not $ownsFeedSlot){
+  $today=[TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow,[TimeZoneInfo]::FindSystemTimeZoneById('Turkey Standard Time')).ToString('yyyy-MM-dd')
+  $feedCount=0
+  foreach($candidateDir in Get-ChildItem -LiteralPath 'D:\Apps\HorseRide\data\instagram' -Directory){
+   $candidateLedger=Join-Path $candidateDir.FullName 'publication.json';$candidateManifestPath=Join-Path $candidateDir.FullName 'manifest.json'
+   if(-not (Test-Path -LiteralPath $candidateLedger) -or -not (Test-Path -LiteralPath $candidateManifestPath)){continue}
+   try{$candidate=Get-Content -LiteralPath $candidateLedger -Raw -Encoding UTF8|ConvertFrom-Json;$candidateManifest=Get-Content -LiteralPath $candidateManifestPath -Raw -Encoding UTF8|ConvertFrom-Json}catch{continue}
+   if($candidate.status -notin $reservedStatuses -or $candidateManifest.kind -eq 'story' -or $candidateManifest.mediaType -eq 'STORIES'){continue}
+   $stamp=$candidate.publishedAt;if(-not $stamp){$stamp=$candidate.verifiedAt};if(-not $stamp){$stamp=$candidate.createdAt}
+   $postDay=$candidateManifest.date
+   if($stamp){try{$postDay=[TimeZoneInfo]::ConvertTime([DateTimeOffset]::Parse($stamp),[TimeZoneInfo]::FindSystemTimeZoneById('Turkey Standard Time')).ToString('yyyy-MM-dd')}catch{}}
+   if($postDay -eq $today){$feedCount++}
+  }
+  $dailyLimit=3
+  $allowance=$activeConfig.extraFeedAllowance
+  if($allowance -and $allowance.date -eq $today -and $PublicationId -in $allowance.publicationIds -and $allowance.maxFeedPostsPerDay -eq 4){$dailyLimit=4}
+  if($feedCount -ge $dailyLimit){throw 'Daily feed limit reached for this Istanbul day and publication identity'}
+ }
+ if($dailyScope -and $Mode -ne 'Verify'){
+  $contentCheck=& 'D:\Tools\node-v24.15.0-win-x64\node.exe' 'D:\Apps\HorseRide\server\instagram-news\scope-content-preflight.mjs' $directory
+  if($LASTEXITCODE -ne 0){throw 'Daily scope requires current informative content, matched artwork and a fresh verified snapshot'}
+ }
  $secure=ConvertTo-SecureString ([IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'HorseRide\Instagram\user-token.dpapi')))
  $token=[Net.NetworkCredential]::new('',$secure).Password
  $headers=@{Authorization=('Bearer '+$token)}
@@ -108,3 +136,4 @@ try{
  @{checkedAt=[DateTime]::UtcNow.ToString('o');phase=$phase;errorType=$_.Exception.GetType().FullName;apiCode=$apiCode;apiSubcode=$apiSubcode;line=$_.InvocationInfo.ScriptLineNumber;automaticRetry=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'last-error.json') -Encoding UTF8
  Write-Output 'Instagram operation failed; sanitized local error saved. No automatic retry.';exit 1
 }finally{$token=$null;$secure=$null;$headers=$null;if($lock){$lock.Dispose()}}
+

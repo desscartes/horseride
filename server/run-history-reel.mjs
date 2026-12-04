@@ -120,7 +120,7 @@ try{
  if(!finalQualityApproved(finalApproval,{videoSha256:await fileSha(dir+'/reel.mp4'),voiceSha256:await fileSha(dir+'/narration.wav'),narrationSha256:await fileSha(dir+'/narration.txt')}))pause('waiting_for_final_quality_review',{episode:selected.id,directory:dir});
  const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Istanbul',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
  if(hour<Number(config.historyPublishFromHour??11))pause('prepared_waiting_for_publication_hour');
- const cadence=await readPublicationCadence(root,day,new Date().toISOString(),{...config,maxFeedPostsPerDay:Number(config.maxFeedPostsPerDay||8)+1});
+ const cadence=await readPublicationCadence(root,day,new Date().toISOString(),{...config,maxFeedPostsPerDay:Number(config.maxFeedPostsPerDay||3)});
  if(!cadence.due)pause('waiting_for_feed_spacing',{nextAt:cadence.nextAt,reason:cadence.reason});
  const sharedOwner=await maybe(root+'/agent.lock');if(sharedOwner&&instagramOwnerActive(sharedOwner))pause('waiting_for_publisher');
  if(sharedOwner)await unlink(root+'/agent.lock');const shared=await open(root+'/agent.lock','wx');await shared.writeFile(JSON.stringify({pid:process.pid,startedAt:instagramProcessIdentity(process.pid)?.start}));await shared.close();

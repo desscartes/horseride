@@ -2,6 +2,7 @@
 import argparse, datetime as dt, hashlib, json, pathlib, re, subprocess, wave
 import numpy as np
 import imageio_ffmpeg
+from history_speech_policy import speech_checker_signature
 
 VERSION = 'local-video-review-v2'
 APP = pathlib.Path('D:/Apps/HorseRide')
@@ -32,8 +33,7 @@ def cached_review_matches(previous, video):
  return all(previous.get('hashes',{}).get(key)==(sha(path) if path.exists() else None) for key,path in expected.items())
 
 def checker_sha():
- paths=[pathlib.Path(__file__),APP/'server/local-speech-review.py']
- return hashlib.sha256(b''.join(p.read_bytes() for p in paths if p.exists())).hexdigest()
+ return hashlib.sha256(pathlib.Path(__file__).read_bytes()+bytes.fromhex(speech_checker_signature(APP))).hexdigest()
 
 def frame_metrics(frames):
  if len(frames) < 2: return {'samples':len(frames), 'staticFraction':1.0, 'blackFraction':1.0}
@@ -58,10 +58,10 @@ def review(video):
  directory = video.parent
  ff = imageio_ffmpeg.get_ffmpeg_exe()
  # Full stream decode catches corruption outside sampled frames. Timeouts bound every invocation.
- subprocess.run([ff,'-v','error','-i',str(video),'-f','null','-'], check=True, capture_output=True, timeout=55)
- raw = subprocess.run([ff,'-v','error','-i',str(video),'-t','90','-vf','fps=2,scale=160:284,format=gray','-an','-f','rawvideo','-'], check=True,capture_output=True,timeout=25).stdout
+ subprocess.run([ff,'-v','error','-i',str(video),'-f','null','-'], check=True, capture_output=True, timeout=240)
+ raw = subprocess.run([ff,'-v','error','-i',str(video),'-t','90','-vf','fps=2,scale=160:284,format=gray','-an','-f','rawvideo','-'], check=True,capture_output=True,timeout=120).stdout
  frames = np.frombuffer(raw,dtype=np.uint8).reshape(-1,284,160)
- pcm = subprocess.run([ff,'-v','error','-i',str(video),'-t','90','-vn','-ac','1','-ar','16000','-f','s16le','-'],check=True,capture_output=True,timeout=25).stdout
+ pcm = subprocess.run([ff,'-v','error','-i',str(video),'-t','90','-vn','-ac','1','-ar','16000','-f','s16le','-'],check=True,capture_output=True,timeout=120).stdout
  sound = np.frombuffer(pcm,dtype='<i2')
  vm, am = frame_metrics(frames), audio_metrics(sound,16000)
  hashes = {'videoSha256':sha(video)}
@@ -71,7 +71,7 @@ def review(video):
  speech_model=APP/'review-models/faster-whisper-small/verified-local-model.json'
  if speech_model.exists() and (directory/'narration.txt').exists():
   try:
-   subprocess.run([str(APP/'.venv/Scripts/python.exe'),str(APP/'server/local-speech-review.py'),str(video)],check=True,capture_output=True,timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
+   subprocess.run([str(APP/'.venv/Scripts/python.exe'),str(APP/'server/run-exclusive-speech-review.py'),str(video)],check=True,capture_output=True,timeout=900,creationflags=subprocess.CREATE_NO_WINDOW)
    speech=load(directory/'local-speech-review.json')
    if speech.get('inputSha256')!=hashes['videoSha256']:raise ValueError('Speech audit input changed')
    if speech['comparison']['status']=='review_required':concerns.append('Spoken words differ from script: inspect local-speech-review.json')
@@ -111,7 +111,7 @@ def review(video):
 def main():
  p=argparse.ArgumentParser();p.add_argument('--video');p.add_argument('--scan',action='store_true');a=p.parse_args()
  if a.video:
-  video=pathlib.Path(a.video).resolve();result=review(video);save(video.parent/'local-video-review.json',result);print(json.dumps(result,ensure_ascii=False));return
+  video=pathlib.Path(a.video).resolve();previous=load(video.parent/'local-video-review.json');result=previous if cached_review_matches(previous,video) else review(video);save(video.parent/'local-video-review.json',result);print(json.dumps(result,ensure_ascii=False));return
  if a.scan:
   import msvcrt
   root=APP/'data/maintenance'; lock=open(root/'local-video-review.lock','a+b');lock.seek(0);lock.write(b'0');lock.flush();lock.seek(0)
@@ -121,6 +121,8 @@ def main():
    candidates=[]
    for directory in (APP/'data/instagram').glob('history-*'):
     if not directory.is_dir(): continue
+    if not directory.name.startswith('history-daily-'+dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date().isoformat()+'-'):continue
+    if (load(directory/'publication.json') or {}).get('status') in ('published_verified','removed_by_user_request'):continue
     video=directory/'reel.mp4'
     if not video.exists(): continue
     previous=load(directory/'local-video-review.json')

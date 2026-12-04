@@ -1,3 +1,4 @@
+import {readServedProgram,compactProgramRaces} from './served-program.mjs'
 import {publicRead} from './public-read-service.mjs'
 import {readCouponResponse} from './coupon-response-cache.mjs'
 import {programWithJockeyEvidence} from './jockey-evidence.mjs'
@@ -13,7 +14,7 @@ import {readUsageSummary} from './usage-summary.mjs'
 
 const defaultRoot=fileURLToPath(new URL('../dist/',import.meta.url))
 const publicReads=new Set(['/api/simulation','/api/races','/api/meetings','/api/analysis/daily','/api/commentary','/api/social-coupons','/api/history/horse','/api/history/races','/api/performance','/api/application-report','/api/daily-ticket','/api/coupon-showcase','/api/analysis/usage'])
-export function createPublicGateway({upstream='http://127.0.0.1:8788',root=defaultRoot,fetcher=fetch,programReader=async date=>JSON.parse(await readFile(fileURLToPath(new URL(`../data/program-cache/${date}.json`,import.meta.url)),'utf8'))}={}){
+export function createPublicGateway({upstream='http://127.0.0.1:8788',root=defaultRoot,fetcher=fetch,programReader=async date=>readServedProgram(date)}={}){
  const directory=resolve(root)
  const recordings=new Map()
  return createServer(async(req,res)=>{
@@ -82,6 +83,12 @@ export function createPublicGateway({upstream='http://127.0.0.1:8788',root=defau
     if(![shiftDay(day,-1),day,shiftDay(day,1)].includes(date))return reply(400,{error:'Yalnızca dün, bugün ve yarın kullanılabilir.'})
     const city=url.searchParams.get('city')||'Tümü'
     if(city.length>80)return reply(400,{error:'Invalid city'})
+    // Published snapshots are the program source; background analysis must not delay reads.
+    if(url.pathname==='/api/races')try{
+     const saved=await programReader(date),prepared=fallbackProgram(saved,date,city)
+     const pending=Boolean(saved?.modelPending||prepared?.races.some(r=>r.rankingPending===true||r.rankingSource==='pending_model_enrichment'))
+     if(prepared)return reply(200,{...prepared,races:prepared.races.map(r=>Array.isArray(r.horses)?compactProgramRaces([r])[0]:r),source:'prepared_program',modelPending:pending,citySourceChanges:saved.citySourceChanges||{},stale:!Number.isFinite(Date.parse(saved.fetchedAt))||Date.now()-Date.parse(saved.fetchedAt)>300000,cityFetchedAt:saved.cityFetchedAt||{},warnings:pending?['Resmî program mevcut; model sıralaması henüz tamamlanmadı.']:[],message:pending?'Model sıralaması hazırlanıyor.':undefined})
+    }catch{}
     if(url.pathname==='/api/meetings')try{const saved=await programReader(date);if(saved?.date===date&&saved.meetings?.length)return reply(200,{date,meetings:saved.meetings,cached:true,preparedAt:saved.fetchedAt})}catch{}
     if(url.pathname==='/api/coupon-showcase'){const prepared=await readCouponResponse(await programReader(date),date,city);if(prepared)return reply(200,prepared)}
     let commentaryProgram=null,commentaryBackup=null
@@ -120,5 +127,8 @@ export function createPublicGateway({upstream='http://127.0.0.1:8788',root=defau
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const warm=()=>{void publicRead('report',{period:'week',scope:'all',source:'numeric'}).catch(e=>console.error('Report prewarm:',e.message));void publicRead('simulation').catch(e=>console.error('Simulation prewarm:',e.message))};warm();setInterval(warm,60000).unref()
- createPublicGateway().listen(Number(process.env.PUBLIC_PORT||8790),'127.0.0.1',()=>console.log('Public gateway listening on loopback'))
+ const explicitPort=process.argv.find(a=>/^--public-port=\d+$/.test(a))?.split('=')[1]
+ const publicPort=Number(explicitPort||process.env.PUBLIC_PORT||8790)
+ if(!Number.isInteger(publicPort)||publicPort<1024||publicPort>65535)throw Error('Invalid public gateway port')
+ createPublicGateway().listen(publicPort,'127.0.0.1',()=>console.log('Public gateway listening on loopback:'+publicPort))
 }

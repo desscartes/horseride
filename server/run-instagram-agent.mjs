@@ -1,7 +1,7 @@
 import {publishMeetingReels} from './instagram-agent-reels.mjs'
 import {programWithJockeyEvidence} from './jockey-evidence.mjs'
 import {publishCompletedResults} from './instagram-agent-results.mjs'
-import {readFile,writeFile,mkdir,open,unlink,readdir,copyFile,rename} from 'node:fs/promises'
+import {readFile,writeFile,appendFile,mkdir,open,unlink,readdir,copyFile,rename} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {instagramOwnerActive,instagramProcessIdentity} from './instagram-owner.mjs'
@@ -52,4 +52,4 @@ try{
  report.status=report.published.length?'published':report.blocked.length?'waiting_for_eligible_program':'no_due_meeting'
  }else throw Error('Unsupported Instagram agent mode')
 }catch(e){report.status='attention_required';report.error=String(e.message).slice(0,200);process.exitCode=1}
-finally{report.finishedAt=now();await writeFile(statusPath,JSON.stringify(report,null,2));try{if((await json(lock)).pid===process.pid)await unlink(lock)}catch{}console.log(JSON.stringify(report))}
+finally{report.finishedAt=now();await writeFile(statusPath,JSON.stringify(report,null,2));await mkdir(root+'/audit',{recursive:true});await appendFile(root+'/audit/'+day+'.jsonl',JSON.stringify(report)+'\n');try{if((await json(lock)).pid===process.pid)await unlink(lock)}catch{}console.log(JSON.stringify(report))}

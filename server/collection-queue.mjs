@@ -9,7 +9,7 @@ export function registerCollectionWaiter({directory='data/maintenance/collection
  return {release,isNext:()=>{
   const rows=[]
   for(const name of readdirSync(directory).filter(n=>/^\d+\.json$/.test(n))){const path=join(directory,name);let raw,r;try{raw=readFileSync(path,'utf8');r=JSON.parse(raw)}catch(e){if(e.code==='ENOENT')continue;throw e}
-   if(!alive(r.pid)){try{if(readFileSync(path,'utf8')===raw)unlinkSync(path)}catch(e){if(e.code!=='ENOENT')throw e}continue}
+    if(!alive(r.pid,{before:r.queuedAt})){try{if(readFileSync(path,'utf8')===raw)unlinkSync(path)}catch(e){if(e.code!=='ENOENT')throw e}continue}
    if(!Number.isSafeInteger(r.queuedAt)||![0,1,2].includes(r.priority))throw Error('Invalid collection queue entry')
    rows.push(r)
   }

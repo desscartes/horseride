@@ -1,6 +1,6 @@
 import {acquireCollectionGate} from './collection-gate.mjs'
 import './runtime-env.mjs'
-import {mkdir,readFile,writeFile,rename,unlink} from 'node:fs/promises'
+import {mkdir,readFile,writeFile,rename,unlink,stat} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {localDay,shiftDay} from './maintenance-policy.mjs'
@@ -12,7 +12,8 @@ await acquireCollectionGate()
 const day=localDay(),directory='data/maintenance',lock=directory+'/morning.lock',path=`${directory}/morning-${day}.json`
 await mkdir(directory,{recursive:true})
 const json=async p=>JSON.parse(await readFile(p,'utf8'))
-try{const owner=await json(lock);if(isProcessRunning(owner.pid)){console.log('Morning preparation already running');process.exit(0)}await unlink(lock)}catch(e){if(e.code!=='ENOENT')throw e}
+async function lockOwner(path){try{const owner=await json(path);return isProcessRunning(owner.pid,{before:(await stat(path)).mtimeMs})}catch(e){if(e.code==='ENOENT')return false;throw e}}
+if(await lockOwner(lock)){console.log('Morning preparation already running');process.exit(0)}await unlink(lock).catch(e=>{if(e.code!=='ENOENT')throw e})
 await writeFile(lock,JSON.stringify({pid:process.pid,day}),{flag:'wx'})
 let report={day,startedAt:new Date().toISOString(),phase:'starting',stages:{},meetings:[],errors:[]}
 try{const old=await json(path);report={...old,phase:'resuming',resumedAt:new Date().toISOString()}}catch{}
@@ -42,7 +43,7 @@ try{
  await stage('probability_quality',()=>run('server/audit-probability-quality.mjs'))
  await stage('fluent_commentaries',()=>run('server/refresh-fluent-commentaries.mjs'))
  await stage('prestart_readiness',()=>run('server/audit-preparation-readiness.mjs',[day]))
- await stage('maintenance',async()=>{for(;;){let owner;try{owner=await json(directory+'/daily.lock')}catch(e){if(e.code!=='ENOENT')throw e}if(!owner||!isProcessRunning(owner.pid))break;await new Promise(r=>setTimeout(r,30000))}let state;try{state=await json(directory+'/state.json')}catch{}if(state?.day!==day||!state.finishedAt)await run('server/daily-maintenance.mjs');else report.maintenanceReused={finishedAt:state.finishedAt,phase:state.phase,errors:state.errors}})
+ await stage('maintenance',async()=>{while(await lockOwner(directory+'/daily.lock'))await new Promise(r=>setTimeout(r,30000));let state;try{state=await json(directory+'/state.json')}catch{}if(state?.day!==day||!state.finishedAt)await run('server/daily-maintenance.mjs');else report.maintenanceReused={finishedAt:state.finishedAt,phase:state.phase,errors:state.errors}})
  await stage('training_pedigree',()=>run('server/collect-tjk-pedigree.mjs',[],{PEDIGREE_COUNTRIES:'TR',PEDIGREE_BATCH_SIZE:'120',PEDIGREE_PRIORITY:'training_frequency',PEDIGREE_HISTORY_THROUGH:shiftDay(day,-30)}))
  await stage('historical_prizes',()=>run('server/collect-historical-prizes.mjs',[],{PRIZE_COUNTRIES:'TR,US',PRIZE_MEETINGS_PER_PERIOD:'20',PRIZE_PERIODS:'train',PRIZE_SPREAD_MONTHS:'1'}))
  // Publish explanations from the verified serving model before lengthy candidate fitting.

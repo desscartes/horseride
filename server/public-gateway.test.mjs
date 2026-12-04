@@ -50,3 +50,15 @@ test('commentary survives upstream outage and running jobs with explicit data su
  const date=new Date(Date.now()+86400000).toLocaleDateString('sv-SE',{timeZone:'Europe/Istanbul'}),city='Geraldton Avustralya',program={date,races:[{city,no:5,time:'23:59',distance:'1113m',surface:'Çim',horses:[{no:1,name:'A',jockey:'J',weight:55,start:1},{no:2,name:'B',jockey:'K',weight:56,start:2}]}]}
  for(const mode of ['offline','running']){const server=createPublicGateway({fetcher:async()=>{if(mode==='offline')throw Error('offline');return Response.json({date,city,job:{status:'running'}})},programReader:async()=>program});await new Promise(r=>server.listen(0,'127.0.0.1',r));try{const response=await fetch(`http://127.0.0.1:${server.address().port}/api/analysis/daily`,{method:'POST',body:JSON.stringify({date,city,raceNo:5,async:true})}),v=await response.json();assert.equal(response.status,200);assert.equal(v.analysis.races[0].raceNo,5);assert.equal(v.source,'automatic_verified_data_summary');assert.equal(v.job,undefined)}finally{await new Promise(r=>server.close(r))}}
 })
+
+test('prepared program bypasses stalled upstream and retains all venue choices',async()=>{
+ const day=localDay();let calls=0
+ const server=createPublicGateway({fetcher:async()=>{calls++;throw Error('Upstream must not be called')},programReader:async()=>({date:day,fetchedAt:new Date().toISOString(),modelPending:true,meetings:[{city:'Adana'},{city:'Antalya'}],races:[{city:'Adana',no:1,horses:[]},{city:'Antalya',no:1,horses:[]}]})})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ try{const response=await fetch(`http://127.0.0.1:${server.address().port}/api/races?`+new URLSearchParams({date:day,city:'Antalya'}));const x=await response.json();assert.equal(response.status,200);assert.equal(x.races[0].city,'Antalya');assert.equal(x.meetings.length,2);assert.equal(x.modelPending,true);assert.equal(x.stale,false);assert.equal(calls,0)}finally{await new Promise(r=>server.close(r))}
+})
+
+test('changed race cannot hide pending ranking behind a complete global snapshot',async()=>{
+ const day=localDay();const server=createPublicGateway({programReader:async()=>({date:day,modelPending:false,citySourceChanges:{Adana:{status:'source_changed_pending_rerank'}},races:[{city:'Adana',no:1,rankingSource:'pending_model_enrichment',horses:[{name:'A (Koşmaz)',outOfRace:true,probability:null}]}]}),fetcher:async()=>{throw Error('Must use prepared program')}})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));try{const response=await fetch(`http://127.0.0.1:${server.address().port}/api/races?date=${day}&city=Adana`);const x=await response.json();assert.equal(x.modelPending,true);assert.equal(x.races[0].horses[0].outOfRace,true);assert.equal(x.races[0].horses[0].probability,null);assert.equal(x.citySourceChanges.Adana.status,'source_changed_pending_rerank')}finally{await new Promise(r=>server.close(r))}
+})

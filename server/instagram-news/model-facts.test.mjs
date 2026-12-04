@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildCityModelFacts } from './model-facts.mjs'
+import { buildRaceCardFacts } from './race-card-facts.mjs'
 
 const date = '2026-10-29'
 const now = '2026-10-29T08:05:00Z'
@@ -19,6 +20,13 @@ const fixture = () => ({
     ],
   })),
 })
+
+test('partial grouping preserves a verified race and never treats null as a model score',()=>{
+ const p=fixture();p.races[1].rankingSource='pending_model_enrichment';p.races[0].horses.push({no:9,name:'NO SCORE',rankingScore:null});
+ assert.equal(buildRaceCardFacts(p,'İstanbul',active,{now}),null);
+ const cards=buildRaceCardFacts(p,'İstanbul',active,{now,allowPartial:true});
+ assert.equal(cards.races.length,1);assert.equal(cards.races[0].raceNo,1);assert.deepEqual(cards.races[0].horses.map(h=>h.no),[1,2]);
+});
 
 test('only the active, prior-trained local model supplies pre-race ranks', () => {
   const report = buildCityModelFacts(fixture(), 'İstanbul', active, { now })

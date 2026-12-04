@@ -5,7 +5,7 @@ function recentPositions(value) {
   return String(value ?? '').match(/[0-9]/g)?.slice(-6).map(Number) ?? []
 }
 
-export function buildForeignFormFacts(program, city, { now = new Date().toISOString() } = {}) {
+export function buildForeignFormFacts(program, city, { now = new Date().toISOString(), allowPartial = false } = {}) {
   const country = racingCountry(city)
   if (!country) return null
   const facts = buildCityFacts(program, city, { now })
@@ -34,6 +34,6 @@ export function buildForeignFormFacts(program, city, { now = new Date().toISOStr
     const medianRate = rates.length % 2 ? rates[middle] : (rates[middle - 1] + rates[middle]) / 2
     races.push({ raceNo: fact.raceNo, start: fact.start, scheduledDate: sourceRace.scheduledDate ?? program.date, distance: fact.distance, surface: fact.surface, activeRunners: active.length, comparableRunners: rows.length, medianTop3Percent: Math.round(medianRate * 100), insufficientHistory: false, informative: first.top3 > 0, first, second: second.top3 > 0 ? second : null, tiedForFirst })
   }
-  if (comparableRaces < Math.ceil(races.length * 2 / 3)) return null
+  if (comparableRaces < (allowPartial ? 1 : Math.ceil(races.length * 2 / 3))) return null
   return { city, country, date: program.date, fetchedAt: program.fetchedAt, sourceUrl: facts.sourceUrl, firstStartAt: facts.firstStartAt, totalRaces: races.length, comparableRaces, races }
 }

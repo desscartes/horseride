@@ -65,17 +65,28 @@ assert voice['voice'] in ('tr-TR-AhmetNeural','tr-TR-EmelNeural')
 aliases=read(ROOT/'pronunciations.json');aliases.update(ep.get('pronunciations',{}))
 pattern=re.compile(r'(?<!\w)(?:'+'|'.join(re.escape(k) for k in sorted(aliases,key=len,reverse=True))+r')(?!\w)',re.IGNORECASE) if aliases else None
 lookup={k.casefold():v for k,v in aliases.items()}
+english_names={n.casefold() for n in ep.get('englishNames',[])}
+assert len(english_names)<=3 and all(n in lookup and n in text.casefold() and len(n)<=60 and re.fullmatch(r"[a-z .'-]+",n) for n in english_names),'Only reviewed source names may use native English pronunciation'
+english_voice='en-US-AriaNeural' if voice['voice']=='tr-TR-EmelNeural' else 'en-US-GuyNeural'
 pieces=[];cursor=0
 for match in pattern.finditer(text) if pattern else []:
-    pieces.append(escape(text[cursor:match.start()]));pieces.append('<sub alias='+quoteattr(lookup[match.group().casefold()])+'>'+escape(match.group())+'</sub>');cursor=match.end()
+    pieces.append(escape(text[cursor:match.start()]))
+    if match.group().casefold() in english_names:
+        pieces.append('</prosody></voice><voice name='+quoteattr(english_voice)+'><prosody rate="+3%">'+escape(match.group())+'</prosody></voice><voice name='+quoteattr(voice['voice'])+'><prosody rate="+3%">')
+        cursor=match.end();continue
+    phonemes={k.casefold():v for k,v in ep.get('pronunciationIpa',{}).items()}
+    part=('<phoneme alphabet="ipa" ph='+quoteattr(phonemes[match.group().casefold()])+'>'+escape(match.group())+'</phoneme>') if match.group().casefold() in phonemes else ('<sub alias='+quoteattr(lookup[match.group().casefold()])+'>'+escape(match.group())+'</sub>')
+    name_rate=int(ep.get('nameRatePercent',-12));assert -12<=name_rate<=5,'Name speech rate outside reviewed range'
+    pieces.append(('<prosody rate="'+str(name_rate)+'%">'+part+'</prosody>') if name_rate else part);cursor=match.end()
 pieces.append(escape(text[cursor:]))
 ssml='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="tr-TR"><voice name='+quoteattr(voice['voice'])+'><prosody rate="+3%">'+''.join(pieces)+'</prosody></voice></speak>'
 voice_key=hashlib.sha256((args.day+ssml).encode()).hexdigest()
 asset_paths={}
-for role,asset in library['clips'].items():
-    path=(LIBROOT/asset['file']).resolve();path.relative_to(LIBROOT)
-    assert sha(path)==asset['sha256'],'Motion library checksum mismatch: '+role
-    asset_paths[role]=path
+if not args.voice_only:
+    for role,asset in library['clips'].items():
+        path=(LIBROOT/asset['file']).resolve();path.relative_to(LIBROOT)
+        assert sha(path)==asset['sha256'],'Motion library checksum mismatch: '+role
+        asset_paths[role]=path
 stable_episode={k:ep.get(k) for k in ('id','title','year','series','countryLabel','venueLabel','screenFacts','sources')}
 render_key=hashlib.sha256(json.dumps({'voiceKey':voice_key,'library':library,'episode':stable_episode,
     'code':sha(Path(__file__))},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -105,7 +116,7 @@ try:
         temporary=directory/'narration-raw.tmp.wav'
         run([*base,'-SsmlPath',str(ssml_path),'-OutputPath',str(temporary)],directory/'speech.log',120)
         with wave.open(str(temporary)) as check:assert check.getnframes()>check.getframerate()
-        os.replace(temporary,raw);atomic(source_meta,{'voiceKey':voice_key,'voice':voice,'sha256':sha(raw)})
+        os.replace(temporary,raw);atomic(source_meta,{'voiceKey':voice_key,'voice':voice,'sha256':sha(raw),'englishNames':sorted(english_names),'englishNameVoice':english_voice if english_names else None,'ssmlSha256':sha(ssml_path)})
     audio=directory/'narration.wav';pause=tighten(raw,audio);duration=pause['seconds']
     assert 8<duration<120,'Narration length outside the unattended format'
     status('audio_ready',duration=duration,pause=pause)

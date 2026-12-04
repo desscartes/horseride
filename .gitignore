@@ -50,3 +50,6 @@ work/
 *.2026*.bak
 
 server/history-native/azure-report.json
+
+# Local Python inference packages; never source-sync dependencies.
+/review-tools/

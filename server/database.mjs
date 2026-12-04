@@ -249,10 +249,18 @@ const raceTopHorsesStatement = database.prepare(`
 `)
 
 function horseId(name) {
-  return name.trim().toLocaleUpperCase('tr-TR').replace(/[^A-Z0-9ÇĞİÖŞÜ]+/gi, '-').replace(/^-|-$/g, '')
+  const known = database.prepare('SELECT id FROM horses WHERE name=?').get(name)
+  if (known) return known.id
+  const base = name.trim().toLocaleUpperCase('tr-TR').replace(/[^A-Z0-9ÇĞİÖŞÜ]+/gi, '-').replace(/^-|-$/g, '') || 'HORSE'
+  const occupied = database.prepare('SELECT name FROM horses WHERE id=?').get(base)
+  if (!occupied || occupied.name===name) return base
+  // Preserve existing identities; a lossy slug must never merge distinct names.
+  return base+'-'+createHash('sha256').update(name).digest('hex')
 }
 
 export function saveProgram({ city, date, fetchedAt, providerUrl, races, rawSources = [] }) {
+  database.exec('SAVEPOINT save_program_batch')
+  try {
   for (const race of races) {
     const raceCity = race.city || city
     const raceId = `${date}:${raceCity}:${race.no}`
@@ -280,7 +288,15 @@ export function saveProgram({ city, date, fetchedAt, providerUrl, races, rawSour
     snapshotStatement.run(id, date, sourceCity, rawSource.source || 'unknown', rawSource.providerUrl, rawSource.contentType || null, checksum, rawSource.content, fetchedAt)
   }
 
+  database.exec('RELEASE save_program_batch')
   return { storedRaces: races.length, storedSnapshots: rawSources.length, databasePath }
+  } catch (error) {
+    database.exec('ROLLBACK TO save_program_batch; RELEASE save_program_batch')
+    throw error
+  } finally {
+    // A failed savepoint was already released by the rollback path.
+  }
+
 }
 
 export function findHorseHistory(name) {
@@ -392,7 +408,7 @@ export function getProgramForAnalysis(date, city, {includeWorkouts=true}={}) {
   `).all(date, city, city)
   const workoutSnapshots = includeWorkouts ? database.prepare(`
     SELECT provider_url AS providerUrl, raw_content AS rawContent
-    FROM source_snapshots
+    FROM source_snapshots INDEXED BY sqlite_autoindex_source_snapshots_2
     WHERE date = ? AND source = 'tjk_workout'
   `).all(date) : []
   const workoutsByRaceCode = new Map()
@@ -594,8 +610,8 @@ export function saveAnalysisBatch(record){
   return record
 }
 
-export function findFreshSourceSnapshot(providerUrl, maxAgeMs) {
-  const snapshot = database.prepare(`
+export function findFreshSourceSnapshot(providerUrl, maxAgeMs, source = null) {
+  const snapshot = source ? database.prepare('SELECT raw_content AS content, fetched_at AS fetchedAt FROM source_snapshots WHERE source=? AND provider_url=? ORDER BY fetched_at DESC LIMIT 1').get(source,providerUrl) : database.prepare(`
     SELECT raw_content AS content, fetched_at AS fetchedAt
     FROM source_snapshots
     WHERE provider_url = ?
@@ -624,3 +640,5 @@ export function reserveSimulationDay(day){
 export function updateApplicationTicketResultSource(id,url){const row=database.prepare('SELECT payload_json FROM application_tickets WHERE id=?').get(id);if(row){const t=JSON.parse(row.payload_json);if(!t.resultCsvUrl)database.prepare('UPDATE application_tickets SET payload_json=? WHERE id=?').run(JSON.stringify({...t,resultCsvUrl:url}),id)}}
 
 export function historicalMaintenanceSummary(country,through,trainedThrough){return summarizeMaintenanceArchive(database,country,through,trainedThrough)}
+
+

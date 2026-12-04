@@ -14,3 +14,10 @@ test('only our own API can be restarted, after sustained failure',()=>{
  assert.equal(shouldRestartOwnedApi({owned:true,healthy:true,failures:3}),false)
  assert.equal(shouldRestartOwnedApi({owned:true,healthy:false,failures:3}),true)
 })
+
+test('a replacement API gets a full startup grace even after predecessor failures',()=>{
+ const now=1000000
+ assert.equal(shouldRestartOwnedApi({owned:true,healthy:false,failures:471,startedAt:now-1000,now}),false)
+ assert.equal(shouldRestartOwnedApi({owned:true,healthy:false,failures:3,startedAt:now-180000,now}),true)
+ assert.equal(shouldRestartOwnedApi({owned:true,healthy:true,failures:471,startedAt:now-180000,now}),false)
+})

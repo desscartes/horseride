@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 trap {
   @{checkedAt=[datetime]::UtcNow.ToString('o');type=$_.Exception.GetType().Name;message=$_.Exception.Message;line=$_.InvocationInfo.ScriptLineNumber} | ConvertTo-Json | Set-Content -LiteralPath 'D:\Apps\HorseRide\data\maintenance\instagram-task-error.json' -Encoding UTF8
   exit 1
@@ -8,14 +8,32 @@ $OutputEncoding=New-Object Text.UTF8Encoding($false)
 $env:PYTHONUTF8='1'
 $env:HORSERIDE_CHROMIUM_EXE='D:\Tools\HorseRideChromium\chrome-headless-shell.exe'
 Set-Location -LiteralPath 'D:\Apps\HorseRide'
+# The existing Password-logon task is the unattended night/noon delivery owner.
+# Video dispatch and delivery watchdog below run every cycle, including before login.
+
 # PUBLICATION_DELIVERY_WATCHDOG: fixed existing tasks only; no direct publication, no visual auto-approval.
-try { & 'D:\Tools\node-v24.15.0-win-x64\node.exe' 'D:\Apps\HorseRide\server\publication-watchdog.mjs' '--context=instagram-before' *> 'D:\Apps\HorseRide\data\maintenance\publication-watchdog-instagram-before.log' } catch { Write-Output 'Publication delivery audit failed; inspect local alarm.' }
 $node='D:\Tools\node-v24.15.0-win-x64\node.exe'
 $day=Get-Date -Format 'yyyy-MM-dd'
 function Run-Node($arguments,$prefix){
   $p=Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory 'D:\Apps\HorseRide' -WindowStyle Hidden -RedirectStandardOutput ($prefix+'.stdout.log') -RedirectStandardError ($prefix+'.stderr.log') -Wait -PassThru
   return $p.ExitCode
 }
+# DATED_GAZI_REPLACEMENT: read-only removal verification, then reviewed narrated video.
+if(Test-Path -LiteralPath 'D:\Apps\HorseRide\server\run-gazi-year-replacement.ps1'){
+ & 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File 'D:\Apps\HorseRide\server\run-gazi-year-replacement.ps1' *> 'D:\Apps\HorseRide\data\maintenance\gazi-year-replacement.log'
+}
+
+# INDEPENDENT_SOURCE_BANK_V3: no synchronous model call on the publication path.
+try { & 'D:\Apps\HorseRide\server\dispatch-history-sources.ps1' } catch { Write-Output 'Source-bank dispatcher failed; persistent delivery audit will report it.' }
+# GAZI_SOURCE_DOCUMENTS: source-bound quality gate and normal daily cadence apply.
+try { & 'D:\Apps\HorseRide\server\dispatch-gazi-documentary.ps1' } catch { Write-Output 'Gazi documentary remains pending; inspect its quality or publication report.' }
+# EARLY_VIDEO_DISPATCH_V2: launch the locked independent worker BEFORE slow feed collection.
+# Owns source -> voice -> render -> quality -> receipt from 01:00, also when logged out.
+try { & 'D:\Apps\HorseRide\server\dispatch-daily-history.ps1' } catch { Write-Output 'Early video dispatch failed; inspect persistent delivery alarms.' }
+# DETACHED_FEED_V2: dispatch is not publication; watchdog requires real receipt.
+& 'D:\Apps\HorseRide\server\dispatch-instagram-feed.ps1'
+$feedExit=0
+try { & $node 'D:\Apps\HorseRide\server\publication-watchdog.mjs' '--context=instagram-before' *> 'D:\Apps\HorseRide\data\maintenance\publication-watchdog-instagram-before.log' } catch { Write-Output 'Publication delivery audit failed; inspect local alarm.' }
 if(-not (Test-Path -LiteralPath 'data/maintenance/unattended-history-selfcheck.json')){
   $p=Start-Process -FilePath 'D:\Apps\HorseRide\.voice-venv\Scripts\python.exe' -ArgumentList 'server/history-selfcheck.py' -WorkingDirectory 'D:\Apps\HorseRide' -WindowStyle Hidden -RedirectStandardOutput 'data/maintenance/unattended-history-selfcheck.stdout.log' -RedirectStandardError 'data/maintenance/unattended-history-selfcheck.stderr.log' -Wait -PassThru
   # A video diagnostic failure must not stop ordinary race publications.
@@ -74,7 +92,6 @@ if((Test-Path $dailyPolicy) -and (Get-Content $dailyPolicy -Raw|ConvertFrom-Json
 }else{
  $historyExit=Run-Node @('--use-system-ca','server/run-history-reel.mjs') 'data/instagram/history-agent'
 }
-$feedExit=Run-Node @('--use-system-ca','server/run-instagram-agent.mjs') 'data/instagram/agent'
 & 'D:\Tools\node-v24.15.0-win-x64\node.exe' 'D:\Apps\HorseRide\server\publication-watchdog.mjs' '--context=instagram-after' *> 'D:\Apps\HorseRide\data\maintenance\publication-watchdog-instagram-after.log'
 if($feedExit -ne 0 -or $historyExit -ne 0){exit 1}
 exit 0

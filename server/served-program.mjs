@@ -1,3 +1,4 @@
+import {terminateOwnedWorker} from './bounded-collection-worker.mjs'
 import {analysisEntryFingerprint} from './analysis-entry-policy.mjs'
 import {fork} from 'node:child_process'
 import {existsSync,readFileSync,mkdirSync,writeFileSync,renameSync,statSync} from 'node:fs'
@@ -35,9 +36,9 @@ export function readServedProgram(date){
 export function refreshServedProgram(date){
  if(pending.has(date))return pending.get(date)
  const job=queue.catch(()=>{}).then(()=>new Promise((resolveJob,reject)=>{
-  const child=fork(fileURLToPath(new URL('./program-refresh.mjs',import.meta.url)),[date],{cwd:fileURLToPath(new URL('../',import.meta.url)),execArgv:['--use-system-ca'],env:{...process.env,HORSERIDE_NO_LISTEN:'1'},windowsHide:true,stdio:['ignore','ignore','pipe','ipc']})
+  const child=fork(fileURLToPath(new URL('./program-refresh.mjs',import.meta.url)),[date],{cwd:fileURLToPath(new URL('../',import.meta.url)),execArgv:['--use-system-ca'],env:{...process.env,HORSERIDE_NO_LISTEN:'1',HORSERIDE_PROGRAM_ONLY:'1',HORSERIDE_PROGRAM_REVALIDATE_FIRST:'1'},windowsHide:true,stdio:['ignore','ignore','pipe','ipc']})
   let received=false
-  const timer=setTimeout(()=>{child.kill();reject(Error('Program refresh timeout'))},300000)
+  const timer=setTimeout(()=>{terminateOwnedWorker(child);reject(Error('Program refresh timeout'))},300000)
   child.stderr.on('data',b=>console.error('Program refresh:',b.toString().trim().slice(0,400)))
   child.on('message',message=>{clearTimeout(timer);if(message.ok){received=true;memory.delete(date);resolveJob(readServedProgram(date))}else reject(Error(message.error||'Program refresh failed'))})
   child.on('error',reject)
@@ -45,3 +46,6 @@ export function refreshServedProgram(date){
  })).finally(()=>pending.delete(date))
  pending.set(date,job);queue=job;return job
 }
+
+
+

@@ -10,17 +10,24 @@ export function deliveryPlan({day,now,program,publications=[],history={},agent={
  const rows=[],alerts=[];const friday=new Date(day+'T12:00:00+03:00').getUTCDay()===5;
  const historical=publications.filter(x=>verified(x.publication)&&Number.isFinite(Date.parse(x.publication.publishedAt||x.publication.verifiedAt))&&dayAt(Date.parse(x.publication.publishedAt||x.publication.verifiedAt))===day&&x.manifest.kind==='historical_reel'&&(!friday||x.manifest.storySeries==='gazi'));
  const due=at(day,`${String(config.historyPublishFromHour??11).padStart(2,'0')}:00:00`);
- const video={id:friday?'friday_gazi':'daily_history',kind:'video',dueAt:due,deadlineAt:due+15*60000,phase:historical.length?'published':now<due?'scheduled':now>due+15*60000?'overdue':'due',permalink:historical[0]?.publication.permalink,blocker:history.day===day?history.status:null};rows.push(video);
- if(video.phase!=='published'&&now>=at(day,'09:00:00')){
+ const videoDeadline=config.historyPublishDeadlineHour===undefined?due+15*60000:at(day,`${String(config.historyPublishDeadlineHour).padStart(2,'0')}:00:00`);
+ const video={id:friday?'friday_gazi':'daily_history',kind:'video',dueAt:due,deadlineAt:videoDeadline,phase:historical.length?'published':now<due?'scheduled':now>videoDeadline?'overdue':'due',permalink:historical[0]?.publication.permalink,blocker:history.day===day?history.status:null};rows.push(video);
+ if(video.phase!=='published'&&now>=at(day,'05:00:00')){
   const key=s=>String(s).toLocaleLowerCase('tr-TR').replace(/ı/g,'i').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
   const chosen=libraries.filter(x=>!x.published&&x.integrity===true&&x.library.reviewed===true&&(friday?x.id===nextGazi:history.episode?x.id===history.episode:x.episode?.venueAliases?.some(a=>(program?.races||[]).some(r=>key(r.city).startsWith(key(a))))));
   if(!dailyPolicy.enabled&&!chosen.length)alerts.push({code:'video_no_reviewed_stock',severity:'critical',subject:video.id,reason:'Yayın öncesi kullanılabilir, incelenmiş video stoku yok. Görsel kontrolü otomatik geçilmez.'});
   if(dailyPolicy.enabled){
-   const blocked=['source_bank_empty','program_missing','quality_revision_required','speech_revision_required','story_revision_required','publication_reconciliation_required','failed'];
+  const blocked=['source_bank_empty','program_missing','quality_revision_required','speech_revision_required','story_revision_required','waiting_for_final_quality_review','publication_reconciliation_required','failed'];
    if(blocked.includes(dailyEngine.status))alerts.push({code:'daily_video_'+dailyEngine.status,severity:'critical',subject:video.id,reason:dailyEngine.reason||dailyEngine.error||'Günlük video akışında tamamlanmamış aşama var.'});
    if(dailyEngine.day!==day||!dailyEngine.checkedAt||now-Date.parse(dailyEngine.checkedAt)>15*60000)alerts.push({code:'daily_video_worker_stale',severity:'critical',subject:video.id,reason:'Yerel günlük üretimden son 15 dakikada güncel durum alınamadı.'});
   }
  }
+ if(dailyPolicy.enabled&&video.phase!=='published'){
+  const ready=dailyEngine.day===day&&['ready_for_publication','waiting_for_publication_hour','publication_pending'].includes(dailyEngine.status);
+  if(now>=at(day,'12:00:00')&&!ready)alerts.push({code:'daily_video_not_ready_by_noon',severity:'critical',subject:video.id,reason:'Gece hazırlığı öğlen 12:00 itibarıyla yayına hazır video üretemedi; kaynak/ses/görüntü engeli açık.'});
+  if(now>=at(day,'11:30:00'))alerts.push({code:'daily_video_noon_deadline_at_risk',severity:'critical',subject:video.id,reason:'Günlük video 12:00 son yayın saatine yaklaşıyor; doğrulanmış yayın henüz yok.'});
+ }
+ if(dailyPolicy.enabled&&video.phase!=='published'&&now>=at(day,'05:00:00')&&['source_bank_empty','failed','story_revision_required','speech_revision_required','quality_revision_required'].includes(dailyEngine.status))alerts.push({code:'daily_video_early_preparation_blocked',severity:'critical',subject:video.id,reason:'05:00 ön hazırlığı tamamlanmadı. Kaynak hazırlama ve alternatif aday üretimi şimdi çalışmalı; 12:00 beklenmez.'});
  if(dailyPolicy.enabled&&dailyStock.length<7)alerts.push({code:'daily_video_source_stock_low',severity:'critical',subject:'daily_history',reason:`Kullanılmamış kaynaklı hikâye paketi ${dailyStock.length}; hedef en az 7. Stok tükenmeden kaynak hazırlığı gerekiyor.`});
  if(dailyPolicy.enabled&&dailyEngine.day===day&&dailyEngine.status==='replacement_waiting_for_removal')alerts.push({code:'rejected_video_replacement_waiting',severity:'critical',subject:'daily_history',reason:'Kullanıcının reddettiği eski Reels kaldırılmadan yeni dosya yayımlanamaz. Yeni videonun kalite kontrolleri ayrıca zorunludur.'});
  if(dailyPolicy.enabled)for(const row of rollingStock.days||[]){
@@ -31,19 +38,20 @@ export function deliveryPlan({day,now,program,publications=[],history={},agent={
  const cities=[...new Set((program?.races||[]).map(r=>r.city))];
  if(config.racePublicationMode==='daily_scopes'){
   for(const scope of ['domestic','foreign']){
-   const meetings=(program?.meetings||[]).filter(m=>m.foreign===(scope==='foreign')),races=(program?.races||[]).filter(r=>meetings.some(m=>m.city===r.city));if(!races.length)continue;
+   const meetings=(program?.meetings||[]).filter(m=>m.foreign===(scope==='foreign')),races=(program?.races||[]).filter(r=>meetings.some(m=>m.city===r.city));if(!races.length){const due=at(day,`${String(config.racePublishTargetHour??8).padStart(2,'0')}:00:00`),deadline=at(day,`${String(config.racePublishDeadlineHour??12).padStart(2,'0')}:00:00`);rows.push({id:'race_scope:'+scope,scope,kind:'race_scope',dueAt:due,deadlineAt:deadline,raceCount:0,phase:now>deadline?'overdue':now>=due?'due':'scheduled',blocker:'official_program_not_yet_cached'});if(now>=at(day,'06:30:00'))alerts.push({code:'daily_scope_program_missing',severity:'critical',subject:scope,reason:'Toplu yarış yayını için güncel program henüz doğrulanmadı; 09:00 teslimi izleniyor.'});continue;}
    const starts=races.map(r=>raceStart(r,day)).filter(Number.isFinite),future=starts.filter(t=>t>now+10*60000);if(!starts.length)continue;
-   const first=Math.min(...(future.length?future:starts)),cutoff=first-10*60000,target=first-90*60000;
+   const first=Math.min(...(future.length?future:starts)),cutoff=Math.min(first-10*60000,(config.racePublishDeadlineHour===undefined?Infinity:at(day,`${String(config.racePublishDeadlineHour).padStart(2,'0')}:00:00`))),target=config.racePublishDeadlineHour===undefined?first-90*60000:Math.min(first-90*60000,at(day,`${String(config.racePublishTargetHour??8).padStart(2,'0')}:00:00`));
    const found=publications.filter(x=>x.manifest.date===day&&x.manifest.kind==='daily_race_scope'&&x.manifest.scope===scope),complete=found.find(x=>verified(x.publication)),unknown=found.some(x=>x.publication.status==='publishing_unknown');
    const legacy=legacyPublications(publications,day,scope),transition=!complete&&legacy.length>0;
    const state=agent.dailyScopes?.date===day?agent.dailyScopes.scopes.find(s=>s.scope===scope):null;
    rows.push({id:'race_scope:'+scope,scope,kind:'race_scope',dueAt:target,deadlineAt:cutoff,firstStartAt:first,raceCount:races.length,upcomingRaces:future.length,phase:complete?'published':unknown?'uncertain':transition?'legacy_transition':now>=cutoff?'missed':now>=target?'due':'scheduled',permalinks:complete?[complete.publication.permalink]:[],legacyPosts:transition?legacy.map(p=>p.id):[],blocker:unknown?'publication_outcome_unknown':state?.status||null});
    if(transition)alerts.push({code:'daily_scope_legacy_transition',severity:'notice',subject:scope,reason:'Bugün eski düzende yarış gönderileri zaten yayımlanmış. Aynı içerik yeniden gönderilmiyor; sonraki gün tek toplu gönderi kullanılacak.'});
+    else if(!complete&&!unknown&&now>=target&&now<cutoff)alerts.push({code:'daily_scope_blocked',severity:'critical',subject:scope,reason:state?.status||'Scope postu için doğrulanmış yayın kaydı yok; mevcut kaynak ve kapsam kapıları yeniden denenmeli.'});
   }
  }else{
  for(const city of cities){
   const races=program.races.filter(r=>r.city===city);const starts=races.map(r=>at(r.scheduledDate||day,String(r.time).replace('.',':')+':00')).filter(Number.isFinite);if(!starts.length)continue;
-  const first=Math.min(...starts),cutoff=first-10*60000,target=first-90*60000;
+  const first=Math.min(...starts),cutoff=Math.min(first-10*60000,(config.racePublishDeadlineHour===undefined?Infinity:at(day,`${String(config.racePublishDeadlineHour).padStart(2,'0')}:00:00`))),target=config.racePublishDeadlineHour===undefined?first-90*60000:Math.min(first-90*60000,at(day,`${String(config.racePublishTargetHour??8).padStart(2,'0')}:00:00`));
   const all=publications.filter(x=>x.manifest.date===day&&['race_model_cards','foreign_race_model_cards'].includes(x.manifest.kind)&&x.manifest.city===city);
   const parts=Math.ceil(races.length/10),found=new Set(all.filter(x=>verified(x.publication)).map(x=>x.manifest.part||1));
   const complete=Array.from({length:parts},(_,i)=>i+1).every(p=>found.has(p));
@@ -91,8 +99,11 @@ export async function runWatchdog(app='D:/Apps/HorseRide'){
   const tomorrow=new Date(Date.parse(day+'T12:00:00+03:00')+86400000).getUTCDay();
   if(tomorrow===5&&now>=at(day,'12:00:00')&&!libraries.some(x=>x.id==='gazi-'+nextYear&&!x.published&&x.integrity&&x.library.reviewed===true))report.alerts.push({code:'friday_gazi_preflight_missing',severity:'critical',reason:'Yarınki Gazi videosunun incelenmiş sahneleri hazır değil; yayın saatine bırakılmamalı.'});
   const sourceCandidates=(catalog?.episodes||[]).filter(e=>e.reviewed&&e.sources?.length&&(e.interestingStory||e.id==='gazi-'+nextYear)&&!publications.some(p=>p.id==='history-'+e.id&&verified(p.publication)));
-  report.sourceInventory={reviewedUnusedStories:sourceCandidates.length,weeklyTarget:7,currentProductionPlanned:stock?.planned||0};
-  if(sourceCandidates.length<7)report.alerts.push({code:'weekly_story_source_shortage',severity:'warning',reason:`Haftalık kaynak havuzunda ${7-sourceCandidates.length} hikâye eksik. Eksik içerik uydurulmayacak.`});
+  const usedSourceHashes=new Set();for(const item of publications){if(!verified(item.publication))continue;const evidence=await maybe(join(root,item.id,'context-manifest.json'));for(const a of Object.values(evidence?.assets||{}))if(a.sha256)usedSourceHashes.add(a.sha256)}
+  const sourcePacks=[];
+  for(const entry of await readdir(root,{withFileTypes:true})){if(!entry.isDirectory()||!entry.name.startsWith('history-bank-'))continue;const pack=await maybe(join(root,entry.name,'story-package.json'));if(pack?.sourceReviewed&&pack.editorialStory?.version==='specific-reported-story-v1'&&!usedEpisodeIds.has(pack.id)&&!usedSourceHashes.has(pack.asset?.sha256))sourcePacks.push(pack)}
+  report.sourceInventory={catalogCandidates:sourceCandidates.length,reviewedUnusedStories:sourcePacks.length,readyVideoDays:(rollingStock?.days||[]).filter(x=>x.status==='preflight_passed').length,weeklyTarget:7,currentProductionPlanned:stock?.planned||0};
+  if(sourcePacks.length<7)report.alerts.push({code:'weekly_story_source_shortage',severity:'critical',reason:`Haftalık doğrulanmış ve kullanılmamış kaynak havuzunda ${7-sourcePacks.length} hikâye eksik. Eksik içerik uydurulmayacak.`});
   const prior=await maybe(join(maintenance,'publication-recovery-state.json'))||{};
   prior.remoteChecks ||= {};
   const toVerify=publications.find(p=>verified(p.publication)&&/^[a-z0-9-]{1,90}$/.test(p.id)&&report.rows.some(r=>r.permalink===p.publication.permalink||r.permalinks?.includes(p.publication.permalink))&&now-Date.parse(p.publication.verifiedAt||'1970-01-01')>6*3600000&&(!Object.hasOwn(prior.remoteChecks,p.id)||now-Date.parse(prior.remoteChecks[p.id])>30*60000));
@@ -125,3 +136,4 @@ export async function runWatchdog(app='D:/Apps/HorseRide'){
  }finally{await handle?.close();await unlink(lock).catch(()=>{})}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))runWatchdog().then(r=>console.log(JSON.stringify(r))).catch(async e=>{const reason=String(e.message).slice(0,200);console.error(reason);try{await atomic('D:/Apps/HorseRide/data/maintenance/publication-watchdog-failure.json',{at:new Date().toISOString(),status:'failed',reason});await writeFile('D:/Apps/HorseRide/data/maintenance/publication-alert-current.txt','Yayın denetimi çalışamadı: '+reason,'utf8')}catch{}process.exitCode=1});
+

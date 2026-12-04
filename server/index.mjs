@@ -1,3 +1,4 @@
+import {servingModelBundles,needsLegacyWalkForward,servingHistoryVersions,unsupportedServingProgram} from './serving-model-bundles.mjs'
 import {publicRead} from './public-read-service.mjs'
 import {retrySqliteBusy} from './sqlite-retry.mjs'
 import {jockeyEvidence} from './jockey-evidence.mjs'
@@ -120,14 +121,20 @@ function ensureWorkouts(date,city){
   return job.promise
 }
 const baselineModelVersion = 'baseline-v0.2-valid-weight'
-const weightRepair = repairStoredWeights()
-if (weightRepair.repaired || weightRepair.markedMissing) console.log('Stored weight repair:', weightRepair)
+// Legacy repair is an explicit maintenance operation; never scan/write the full
+// entries table while bringing up the read API or a program refresh worker.
+if(process.env.HORSERIDE_REPAIR_STORED_WEIGHTS==='1'){
+ const weightRepair=repairStoredWeights()
+ if(weightRepair.repaired||weightRepair.markedMissing)console.log('Stored weight repair:',weightRepair)
+}
 let localHistoryCache=null
 function locallyRankRaces(races,date){
   resetPedigreeRegistryCache()
   races=enrichRunnerPedigree(races,date)
   races=enrichAustralianRaces(scheduledMeetingDates(races,date),date)
+  const servingOnly=process.env.HORSERIDE_PROGRAM_ONLY==='1',servingCountries=new Set(races.map(r=>racingCountry(r.city)||'TR'))
   const bundles=new Map([['TR',loadRankingModel()],...[...new Set(races.map(r=>racingCountry(r.city)).filter(Boolean))].map(country=>[country,loadForeignRankingModel(country)])])
+  const {shadow,pedigreeShadow,nextShadows,dailyShadows,overseasShadows,intelligenceShadows,breedShadows}=servingModelBundles(()=>{
   const shadow=loadPerformanceShadowModel()
   const pedigreeShadow=loadPedigreeModel()
   const nextShadows=new Map([...new Set(races.map(r=>racingCountry(r.city)||'TR'))].map(country=>[country,loadNextShadowModel(country)]))
@@ -135,7 +142,9 @@ function locallyRankRaces(races,date){
   const overseasShadows=new Map([...new Set(races.map(r=>racingCountry(r.city)).filter(Boolean))].map(country=>[country,loadOverseasShadowModel(country)]))
   const intelligenceShadows=new Map([...new Set(races.map(r=>racingCountry(r.city)||'TR'))].map(country=>[country,loadIntelligenceShadowModel(country)]))
   const breedShadows=['arabian','thoroughbred'].map(breed=>loadIntelligenceShadowModel('TR',breed)).filter(Boolean)
-  const identitySignature=historyIdentitySignature([...bundles].map(([country,b])=>[country,b?.metadata.identityVersion||1]).concat([['TR-shadow',shadow?.metadata.identityVersion||1],['TR-pedigree',pedigreeShadow?.metadata.identityVersion||1],...[...nextShadows].map(([country,b])=>[`${country}-next`,b?.metadata.identityVersion||1]),...[...dailyShadows].map(([country,b])=>[`${country}-daily`,b?.metadata.identityVersion||1]),...[...overseasShadows].map(([country,b])=>[`${country}-overseas`,b?.metadata.identityVersion||1])]))
+  return {shadow,pedigreeShadow,nextShadows,dailyShadows,overseasShadows,intelligenceShadows,breedShadows}
+  },{activeOnly:process.env.HORSERIDE_PROGRAM_ONLY==='1'})
+  const identitySignature=historyIdentitySignature([...bundles].map(([country,b])=>[country,b?.metadata.identityVersion||1]).concat([['TR-shadow',shadow?.metadata.identityVersion||1],['TR-pedigree',pedigreeShadow?.metadata.identityVersion||1],...[...nextShadows].map(([country,b])=>[`${country}-next`,b?.metadata.identityVersion||1]),...[...dailyShadows].map(([country,b])=>[`${country}-daily`,b?.metadata.identityVersion||1]),...[...overseasShadows].map(([country,b])=>[`${country}-overseas`,b?.metadata.identityVersion||1]),...(servingOnly?[['serving-countries',[...servingCountries].sort().join(',')]]:[])]))
   const historyKey=(country,bundle)=>bundle?.metadata.identityVersion===2?`${country}:v2`:country
   const revision=historicalDataRevision(date)
   const dependencySignature=pedigreeHistoryDependency()
@@ -146,7 +155,7 @@ function locallyRankRaces(races,date){
     const historyStarted=Date.now(),cachedHistories=loadHistorySnapshot(snapshotKey)
     const histories=cachedHistories||new Map()
     if(!cachedHistories){
-    const rebuilt=streamingRankingHistories({dates:historicalRaceDates(),readDay:iterateHistoricalDay,targetDate:date,versionsForCountry:country=>new Set([1,bundles.get(country)?.metadata.identityVersion||1,nextShadows.get(country)?.metadata.identityVersion||1,dailyShadows.get(country)?.metadata.identityVersion||1,overseasShadows.get(country)?.metadata.identityVersion||1,...(country==='TR'?[shadow?.metadata.identityVersion||1,pedigreeShadow?.metadata.identityVersion||1]:[])])})
+    const rebuilt=streamingRankingHistories({dates:historicalRaceDates(),readDay:iterateHistoricalDay,targetDate:date,versionsForCountry:country=>servingHistoryVersions(country,new Set([1,bundles.get(country)?.metadata.identityVersion||1,nextShadows.get(country)?.metadata.identityVersion||1,dailyShadows.get(country)?.metadata.identityVersion||1,overseasShadows.get(country)?.metadata.identityVersion||1,...(country==='TR'?[shadow?.metadata.identityVersion||1,pedigreeShadow?.metadata.identityVersion||1]:[])]),{activeOnly:servingOnly,countries:servingCountries})})
     for(const [key,value]of rebuilt)histories.set(key,value)
     saveHistorySnapshot(snapshotKey,histories,{onEvent:details=>analysisLog('ranking_history_cache',{date,...details})})
     }
@@ -367,7 +376,7 @@ async function discoverForeignProgramCities(date) {
   const previous = meetingOptionsByDate.get(formatDate(date).iso) || []
   for (const meeting of availableMeetings) meeting.firstRaceTime = previous.find(item => normalizeText(item.city) === normalizeText(meeting.city))?.firstRaceTime || null
   meetingPageUrlsByDate.set(formatDate(date).iso, new Map(availableMeetings.filter((meeting) => meeting.url).map((meeting) => [normalizeText(meeting.city), meeting.url])))
-  meetingOptionsByDate.set(formatDate(date).iso, orderMeetings(availableMeetings, loadStoredProgram(formatDate(date).iso, 'Tümü')))
+  meetingOptionsByDate.set(formatDate(date).iso, orderMeetings(availableMeetings, readServedProgram(formatDate(date).iso)?.races || []))
   const discoveredForeignCities = availableMeetings.filter((meeting) => meeting.foreign).map((meeting) => meeting.city)
   return [...new Set(discoveredForeignCities.length ? discoveredForeignCities : foreignProgramCities)]
 }
@@ -837,13 +846,13 @@ function enrichRacesWithMeetingDetails(races, meetingRaces, meetingUrl) {
   })
 }
 
-async function fetchProgram(date, city, { isForeign = isForeignCitySelection(city), meetingUrl = null } = {}) {
+async function fetchProgram(date, city, { isForeign = isForeignCitySelection(city), meetingUrl = null, signal = null } = {}) {
   const expectedDate = formatDate(date).iso
   const sources = buildProgramSources(date, city, { isForeign })
   let prefetchedMeetingHtml = null
   if (isForeign && meetingUrl) {
     try {
-      const response = await fetch(meetingUrl, { headers: {'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'}, signal: AbortSignal.timeout(csvRequestTimeoutMs) })
+      const response = await fetch(meetingUrl, { headers: {'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'}, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(csvRequestTimeoutMs)]) : AbortSignal.timeout(csvRequestTimeoutMs) })
       if (response.ok) {
         prefetchedMeetingHtml = await response.text()
         const $ = loadHtml(prefetchedMeetingHtml)
@@ -858,8 +867,9 @@ async function fetchProgram(date, city, { isForeign = isForeignCitySelection(cit
   const normalizedCity = normalizeText(city)
 
   for (const source of sources) {
+    signal?.throwIfAborted()
     try {
-      const response = await fetch(source.url, { headers: { 'User-Agent': 'HorseRide/0.1 data research' }, signal: AbortSignal.timeout(csvRequestTimeoutMs) })
+      const response = await fetch(source.url, { headers: { 'User-Agent': 'HorseRide/0.1 data research' }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(csvRequestTimeoutMs)]) : AbortSignal.timeout(csvRequestTimeoutMs) })
       if (!response.ok) throw new Error(`TJK CSV ${response.status} döndürdü.`)
       const text = Buffer.from(await response.arrayBuffer()).toString('utf8')
       if (isLikelyHtmlDocument(text, response.headers.get('content-type') || '')) {
@@ -887,7 +897,7 @@ async function fetchProgram(date, city, { isForeign = isForeignCitySelection(cit
         try {
           const meetingResponse = prefetchedMeetingHtml ? null : await fetch(meetingUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36' },
-            signal: AbortSignal.timeout(csvRequestTimeoutMs),
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(csvRequestTimeoutMs)]) : AbortSignal.timeout(csvRequestTimeoutMs),
           })
           if (meetingResponse && !meetingResponse.ok) throw new Error(`Toplantı sayfası ${meetingResponse.status} döndürdü.`)
           const meetingHtml = prefetchedMeetingHtml || await meetingResponse.text()
@@ -960,7 +970,7 @@ async function fetchProgramsFromOfficialApi(date, citySelection) {
   const wantsAll = isAllCitySelection(citySelection)
   const wantsForeignOnly = isAllForeignSelection(citySelection)
   const wantsForeignCity = isForeignCitySelection(citySelection) && !wantsForeignOnly
-  const response = await tjkApi.getProgram({ date })
+  const response = await new TjkApi({ authKey: process.env.TJK_AUTH_KEY || '', axiosDefaults: { timeout: 10000, signal: AbortSignal.timeout(15000) } }).getProgram({ date })
   const meetings = Array.isArray(response?.data) ? response.data : []
   const knownMeetings = meetingOptionsByDate.get(expectedDate)
   if (knownMeetings) {
@@ -1048,9 +1058,12 @@ async function resolveCsvCities(date, citySelection) {
 
 async function fetchProgramsFromCsv(date, citySelection) {
   const wantsAll = isAllCitySelection(citySelection)
+  analysisLog('program_discovery_started',{date:formatDate(date).iso,city:citySelection})
   const { cities, foreignCities, discoveryFailures, meetingPageUrls, meetings } = await resolveCsvCities(date, citySelection)
+  analysisLog('program_discovery_ready',{date:formatDate(date).iso,city:citySelection,total:cities.length})
   const settled = await Promise.allSettled(cities.map(async (city) => {
-    const result = await fetchProgram(date, city, { isForeign: foreignCities.includes(city), meetingUrl: meetingPageUrls.get(normalizeText(city)) })
+    // One unavailable meeting must not hold every other meeting until the worker dies.
+    const result = await fetchProgram(date, city, { isForeign: foreignCities.includes(city), meetingUrl: meetingPageUrls.get(normalizeText(city)), signal: AbortSignal.timeout(60000) })
     return {
       city,
       providerUrl: result.url,
@@ -1115,7 +1128,7 @@ async function fetchProgramsFromCsv(date, citySelection) {
   if(fastProgram)pendingProgramProfileTasks=[...profileTasksByKey.values()]
   const profileResults = await mapWithConcurrency([...profileTasksByKey.values()], 4, async (task) => {
     try {
-      const cached=fastProgram?findFreshSourceSnapshot(task.url,6*3600000):null
+      const cached=fastProgram?findFreshSourceSnapshot(task.url,6*3600000,task.type==='horse'?'tjk_horse_history':'tjk_jockey_stats'):null
       if(fastProgram&&!cached)return {key:task.key,summary:null}
       const profile = cached?{tables:JSON.parse(cached),rawSource:null}:await fetchOfficialProfile(task.url, task.referer, task.city, task.type === 'horse' ? 'tjk_horse_history' : 'tjk_jockey_stats')
       return {
@@ -1222,7 +1235,7 @@ async function debugOfficialProgram(date, citySelection) {
   const wantsForeignCity = isForeignCitySelection(citySelection) && !wantsForeignOnly
 
   try {
-    const response = await tjkApi.getProgram({ date })
+    const response = await new TjkApi({ authKey: process.env.TJK_AUTH_KEY || '', axiosDefaults: { timeout: 10000, signal: AbortSignal.timeout(15000) } }).getProgram({ date })
     const meetings = Array.isArray(response?.data) ? response.data : []
     const meetingDiagnostics = meetings.map((meeting) => {
       const reasons = []
@@ -2389,24 +2402,28 @@ async function buildFreshProgramPayload(date,city) {
     analysisLog('program_fetch_started',{date:day,city})
     const result = await fetchPrograms(date, city)
     analysisLog('program_fetch_ready',{date:day,city,durationMs:Date.now()-started,total:result.races.length})
-    const walkForwardModel = result.races.some(r=>!racingCountry(r.city))?getWalkForwardModelForDate(formatDate(date).iso):null
-    const baselineRaces = walkForwardModel
+    const metadataByCountry=new Map(),sourceOnlyRaces=unsupportedServingProgram(result.races,day,{activeOnly:process.env.HORSERIDE_PROGRAM_ONLY==='1',metadataForRace:r=>{const country=racingCountry(r.city)||'TR';if(!metadataByCountry.has(country))metadataByCountry.set(country,(country==='TR'?loadRankingModel({metadataOnly:true}):loadForeignRankingModel(country,{metadataOnly:true}))?.metadata||null);return metadataByCountry.get(country)}})
+    const walkForwardModel = !sourceOnlyRaces&&needsLegacyWalkForward(result.races,day,{activeOnly:process.env.HORSERIDE_PROGRAM_ONLY==='1',activeMetadata:loadRankingModel({metadataOnly:true})?.metadata,isForeign:r=>Boolean(racingCountry(r.city))})?getWalkForwardModelForDate(day):null
+    const baselineRaces = sourceOnlyRaces || (walkForwardModel
       ? result.races.map((race) => racingCountry(race.city)?race:scoreRace(race, { weights: walkForwardModel.weights, history: walkForwardModel.history }))
-      : result.races
+      : result.races)
+    analysisLog('program_baseline_ready',{date:day,city,durationMs:Date.now()-started})
     const fetchedAt = new Date().toISOString()
     const modelTrainedThroughDate = walkForwardModel ? new Date(date) : null
     if (modelTrainedThroughDate) modelTrainedThroughDate.setDate(modelTrainedThroughDate.getDate() - 1)
     const stored = saveProgram({ city: result.city, date: formatDate(date).iso, fetchedAt, providerUrl: result.providerUrls[0], races: baselineRaces, rawSources: result.rawSources || [] })
-    const storedProgram = loadStoredProgram(formatDate(date).iso, city)
-    const scoredRaces=attachOfficialMarketEvidence(locallyRankRaces(storedProgram.length?restoreProgramPrizes(storedProgram,baselineRaces):baselineRaces,formatDate(date).iso),baselineRaces)
+    analysisLog('program_storage_ready',{date:day,city,durationMs:Date.now()-started})
+    const storedProgram = sourceOnlyRaces?[]:loadStoredProgram(formatDate(date).iso, city)
+    analysisLog('program_ranking_started',{date:day,city,durationMs:Date.now()-started})
+    const scoredRaces=attachOfficialMarketEvidence(sourceOnlyRaces||locallyRankRaces(storedProgram.length?restoreProgramPrizes(storedProgram,baselineRaces):baselineRaces,formatDate(date).iso),baselineRaces)
     analysisLog('program_ranking_ready',{date:day,city,durationMs:Date.now()-started})
-    if(!isAllCitySelection(city)&&(racingCountry(city)==='US'||scoredRaces.some(r=>r.horses.some(h=>h.horseId))))void ensureWorkouts(formatDate(date).iso,city).catch(error=>console.error('Workout enrichment:',error.message))
-    recordCompletedNumericForecasts({date:formatDate(date).iso,races:scoredRaces,save:saveForecastSnapshots,fingerprint:analysisFingerprint,baselineModel:walkForwardModel?.modelVersion||baselineModelVersion})
+    if(!sourceOnlyRaces&&!isAllCitySelection(city)&&(racingCountry(city)==='US'||scoredRaces.some(r=>r.horses.some(h=>h.horseId))))void ensureWorkouts(formatDate(date).iso,city).catch(error=>console.error('Workout enrichment:',error.message))
+    if(!sourceOnlyRaces)recordCompletedNumericForecasts({date:formatDate(date).iso,races:scoredRaces,save:saveForecastSnapshots,fingerprint:analysisFingerprint,baselineModel:walkForwardModel?.modelVersion||baselineModelVersion})
     const firstLearned=scoredRaces.find(r=>r.rankingSource==='local_trained_model')
     const learned=firstLearned?(loadForeignRankingModel(racingCountry(firstLearned.city))||loadRankingModel())?.metadata:null
     const displayedRaces=scoredRaces
     const forecastRaces=await attachRaceForecasts(displayedRaces,formatDate(date).iso)
-    return { source: result.source, city: result.city, date: formatDate(date).iso, fetchedAt, providerUrls: result.providerUrls, failures: result.failures, meetings: result.meetings || meetingOptionsByDate.get(formatDate(date).iso) || [], races: forecastRaces, agfUsed: false, jockeyHistoryUsed: Boolean(walkForwardModel||learned), stored, model: learned?.method || walkForwardModel?.modelVersion || baselineModelVersion, modelTrainingStartDate: learned?.train.from || walkForwardModel?.trainingStartDate || null, modelTrainedThrough: learned?.trainedThrough || (modelTrainedThroughDate ? formatDate(modelTrainedThroughDate).iso : null), modelTrainingRaces: learned?.liveTrainingRaces || walkForwardModel?.trainingRaces || 0 }
+    return { source: result.source, city: result.city, date: formatDate(date).iso, fetchedAt, providerUrls: result.providerUrls, failures: result.failures, meetings: result.meetings || meetingOptionsByDate.get(formatDate(date).iso) || [], races: forecastRaces, agfUsed: false, jockeyHistoryUsed: Boolean(walkForwardModel||learned), stored, model: sourceOnlyRaces?null:learned?.method || walkForwardModel?.modelVersion || baselineModelVersion, modelTrainingStartDate: learned?.train.from || walkForwardModel?.trainingStartDate || null, modelTrainedThrough: learned?.trainedThrough || (modelTrainedThroughDate ? formatDate(modelTrainedThroughDate).iso : null), modelTrainingRaces: learned?.liveTrainingRaces || walkForwardModel?.trainingRaces || 0 }
 }
 
 const homeDeployment=process.env.HORSERIDE_NO_LISTEN==='1'?null:remoteDeployment()
@@ -2593,7 +2610,12 @@ export const server = createServer(async (request, response) => {
     const dateISO=formatDate(date).iso
     const snapshot=readServedProgram(dateISO)
     if(!snapshot||Date.now()-Date.parse(snapshot.fetchedAt)>300000)void refreshServedProgram(dateISO).catch(e=>console.error('Background program refresh:',e.message))
-    if(!snapshot)return sendJson(response,202,{date:dateISO,city,races:[],meetings:[],refreshing:true,source:'preparing',message:'Program hazırlanıyor; otomatik tekrar denenecek.'})
+    if(!snapshot){
+      const stored=getProgramForAnalysis(dateISO,'Tümü',{includeWorkouts:false})
+      const filtered=isAllCitySelection(city)?stored:isAllForeignSelection(city)?stored.filter(r=>racingCountry(r.city)):stored.filter(r=>matchesVenueSelection(city,r.city,r.venue))
+      const programOnly=filtered.map(r=>({...r,rankingSource:'pending_model_enrichment',horses:r.horses.map(h=>({...h,probability:null,independentScore:null}))}))
+      return sendJson(response,202,{date:dateISO,city,races:compactProgramRaces(programOnly),meetings:meetingOptionsByDate.get(dateISO)||[],refreshing:true,source:programOnly.length?'stored_program_pending_ranking':'preparing',message:programOnly.length?'Resmî program yüklendi; model sıralaması hazırlanıyor.':'Program hazırlanıyor; otomatik tekrar denenecek.'})
+    }
     const filtered=isAllCitySelection(city)?snapshot.races:isAllForeignSelection(city)?snapshot.races.filter(r=>racingCountry(r.city)):snapshot.races.filter(r=>matchesVenueSelection(city,r.city,r.venue))
     const dailyAnalyses=[...new Set(filtered.map(r=>r.city))].flatMap(meeting=>{
       const prepared=preparedAnalysisPayloads.get(`${dateISO}:${meeting}`)
@@ -2643,3 +2665,12 @@ if (process.env.HORSERIDE_NO_LISTEN !== '1') {
   }
 }
 export { fetchProgram, locallyRankRaces, settleForecasts, getValidDailyAnalysis, getOrCreateDailyAnalysis, buildFreshProgramPayload, buildHistoricalAnalysisContext, parseAnalysisOutput, createDailyAnalysis, performanceSummary, summarizeHorsePerformance, collectHistoricalDay, scoreRace, parseCsv, parseOfficialRaceResults, collectHorseWorkouts }
+
+
+
+
+
+
+
+
+

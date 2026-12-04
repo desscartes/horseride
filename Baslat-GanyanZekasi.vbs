@@ -1,12 +1,9 @@
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
 projectRoot = fs.GetParentFolderName(WScript.ScriptFullName)
-nodePath = shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\nodejs\node.exe"
+nodePath = "D:\Tools\node-v24.15.0-win-x64\node.exe"
 If Not fs.FileExists(nodePath) Then
-  nodePath = shell.ExpandEnvironmentStrings("%USERPROFILE%") & "\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe"
-End If
-If Not fs.FileExists(nodePath) Then
-  fs.CreateTextFile(projectRoot & "\service-start-error.log", True).WriteLine "Node.js 24 gerekli; calistirilabilir dosya bulunamadi."
+  fs.CreateTextFile(projectRoot & "\service-start-error.log", True).WriteLine "Pinned Node.js 24 runtime missing: " & nodePath
   WScript.Quit 1
 End If
 shell.CurrentDirectory = projectRoot

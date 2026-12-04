@@ -15,6 +15,13 @@ const program = () => ({
   })),
 })
 
+test('daily grouping keeps a useful race without relaxing its per-race evidence threshold',()=>{
+ const p=program();p.races[0].horses[1].lastSix='12';
+ assert.equal(buildForeignFormFacts(p,'Woodbine Kanada',{now:'2026-10-29T08:05:00Z'}),null);
+ const partial=buildForeignFormFacts(p,'Woodbine Kanada',{now:'2026-10-29T08:05:00Z',allowPartial:true});
+ assert.equal(partial.comparableRaces,1);assert.equal(partial.races[0].informative,false);assert.equal(partial.races[1].informative,true);
+});
+
 test('foreign archive comparison uses visible prior finish counts and excludes scratches', () => {
   const report = buildForeignFormFacts(program(), 'Woodbine Kanada', { now: '2026-10-29T08:05:00Z' })
   assert.equal(report.totalRaces, 2)
