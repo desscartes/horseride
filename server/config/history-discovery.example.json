@@ -1,0 +1,159 @@
+{
+  "version": 2,
+  "rule": "Five distinct episode-specific tags; use sourced people/horse, venue/race and relevant story subject. No generic virality tags or reach guarantee; existing manifests rechecked before Publish.",
+  "episodes": {
+    "churchill-1944-pensive-reviewed-v5": {
+      "lead": "13. sıradan Derby zaferine: Pensive, Churchill Downs 1944.",
+      "tags": [
+        "#Pensive",
+        "#ConnMcCreary",
+        "#KentuckyDerby",
+        "#ChurchillDowns",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1944 Derby filmi, özgün Türkçe anlatım ve kısa bilgi kartlarıyla kurgulandı. Preakness ve Belmont sonuçları tarihî kayıtlardan aktarılıyor. Kaynak ses ve müzik kullanılmadı."
+    },
+    "epsom-1896-cinema-reviewed-v4": {
+      "lead": "Televizyon yokken yarış ertesi gün sinemadaydı: Epsom, 1896.",
+      "tags": [
+        "#EpsomDerby",
+        "#Persimmon",
+        "#RobertPaul",
+        "#SinemaTarihi",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Robert W. Paul’un gerçek 1896 Derby filminden. Ertesi günkü Londra gösterimi Science Museum kaydıyla doğrulandı. Kaynak ses ve müzik kullanılmadı."
+    },
+    "belmont-1942-relief-reviewed-v3": {
+      "lead": "Kupadan fazlası: Belmont 1942’de bir yarış ve yardım günü.",
+      "tags": [
+        "#BelmontStakes",
+        "#ShutOut",
+        "#Alsab",
+        "#HorseRacingHistory",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1942 Belmont haber filmi. Yarış ile yardım gününün bağlantısı dönemin haber metninden aktarılıyor. Özgün Türkçe anlatım eklendi; kaynak ses ve müzik kullanılmadı."
+    },
+    "belmont-1962-jaipur-reviewed-v4": {
+      "lead": "Üç at, tek finiş: 1962 Belmont’un burun farkı.",
+      "tags": [
+        "#BelmontStakes",
+        "#Jaipur",
+        "#BillShoemaker",
+        "#HorseRacingHistory",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1962 Belmont görüntüleri. Burun farkıyla biten yarışın sonucu resmî kayıtlardan doğrulandı. Kaynak ses ve müzik kullanılmadı."
+    },
+    "seminole-1936-winter-camp-reviewed-v4": {
+      "lead": "1936 Florida: Kuzeyden gelen kar mektubu ve sıcak kış kampı.",
+      "tags": [
+        "#SeminolePark",
+        "#WillDickerson",
+        "#BenWhite",
+        "#Hambletonian",
+        "#AtçılıkTarihi"
+      ],
+      "notes": "Görüntüler gerçek 1936 Seminole Park idmanlarından. Mektup hikâyesi dönemin Hoof Beats notunu aktaran tarih yazısından. Karelerdeki sürücülerin Dickerson veya White olduğu iddia edilmiyor. Kaynak müzik kullanılmadı."
+    },
+    "churchill-1938-lawrin-reviewed-v3": {
+      "lead": "Bir şehrin hafızasında yaşayan Derby galibi: Lawrin, 1938.",
+      "tags": [
+        "#Lawrin",
+        "#KentuckyDerby",
+        "#EddieArcaro",
+        "#PrairieVillage",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1938 Derby filmi. Kansas ve 2007 anma günü bilgileri NARA tarih yazısından; görüntüler o anma gününü göstermiyor. Kaynak ses ve müzik kullanılmadı."
+    },
+    "gazi-1932-narrated-documents": {
+      "tags": [
+        "#GaziKoşusu",
+        "#Lale",
+        "#AkifAkson",
+        "#Ankara",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Bu, gerçek yarış filmi değildir. Lale’nin taylık hikâyesi Sait Akson’un anılarından, Gazi sonucu resmî kayıtlardan aktarılıyor. Belgelere dayalı özgün arşiv kurgusu; müzik kullanılmadı."
+    },
+    "epsom-1960-piggott-third": {
+      "lead": "On iki yaşındaki ilk birincilikten üçüncü Derby’ye: Lester Piggott, 1960.",
+      "tags": [
+        "#LesterPiggott",
+        "#StPaddy",
+        "#EpsomDerby",
+        "#HorseRacingHistory",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1960 Epsom filmi. Piggott’ın çocukluk ve sonraki kariyer bilgileri ayrı tarih kayıtlarından; film o yılları göstermiyor. Kaynak ses ve müzik kullanılmadı."
+    },
+    "epsom-1913-davison-history": {
+      "lead": "Bir Derby filmi, kadınların oy hakkı tarihiyle nasıl kesişti? Epsom, 1913.",
+      "tags": [
+        "#EpsomDerby",
+        "#EmilyDavison",
+        "#AtYarışıTarihi",
+        "#KadınHakları",
+        "#HorseRacingHistory"
+      ],
+      "notes": "Gerçek dönem filmi. Çarpışmanın darbe anı kullanılmadı; Davison’ın niyeti hakkında kesin bir iddia yok. 1911 nüfus sayımı ayrıntısı Parlamento arşivinden. Kaynak müzik kullanılmadı."
+    },
+    "golden-gate-1950-two-champions": {
+      "lead": "388 birincilikte eşitlik: 1950’nin iki ortak jokey şampiyonu.",
+      "tags": [
+        "#BillShoemaker",
+        "#JoeCulmone",
+        "#GoldenGateFields",
+        "#HorseRacingHistory",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Görüntüler Shoemaker’ın Kaliforniya’daki 1950 sezonundan. Meksika ve Küba’daki son günü göstermiyor; bu ayrıntılar tarih yazısından aktarılıyor. Kaynak ses ve müzik kullanılmadı."
+    },
+    "california-1954-horse-cinema": {
+      "lead": "Sinemaya atla gitmek: Kaliforniya’da gerçek bir at gecesi, 1954.",
+      "tags": [
+        "#MotorMovies",
+        "#StallionsOnParade",
+        "#Lipizzaner",
+        "#Atçılık",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1954 tanıtım gecesi. NARA’nın haber filmi ve tarih yazısına dayanıyor. Özgün Türkçe anlatım eklendi; kaynak ses ve müzik kullanılmadı."
+    },
+    "santa-anita-1952-intent-decision": {
+      "lead": "Finişi ilk geçti, sonuç değişti: Santa Anita, 1952.",
+      "tags": [
+        "#SantaAnita",
+        "#SantaAnitaHandicap",
+        "#Intent",
+        "#Miche",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Film, önceki Maturity yarışındandır; Handicap’teki itiraz anını göstermiyor. Mart ayındaki karar dönemin gazetesi ve resmî yarış tarihinde doğrulandı. Kaynak müzik kullanılmadı."
+    },
+    "hialeah-1965-flamingos": {
+      "lead": "Hipodromun ortasındaki flamingolar: Hialeah’ın 1965 hikâyesi.",
+      "tags": [
+        "#HialeahPark",
+        "#FlamingoStakes",
+        "#NativeCharger",
+        "#JosephWidener",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek 1965 Hialeah görüntüleri. Kuşların tarihi hipodrom arşivinden, Native Charger bilgileri yarış tarihinden doğrulandı. Kaynak ses ve müzik kullanılmadı."
+    },
+    "gazi-1933-narrated-documents": {
+      "lead": "1933: Dev uçak tasarılarıyla dört tayın Gazisi aynı sayfada.",
+      "tags": [
+        "#GaziKoşusu",
+        "#Özdemir",
+        "#Yunus",
+        "#KaracabeyHarası",
+        "#AtYarışıTarihi"
+      ],
+      "notes": "Gerçek yarış filmi değildir. Cumhuriyet’in 17 Haziran 1933 tarihli sayfasıyla hazırlanmış anlatımlı arşiv kurgusu. Uçak görseli bir tasarı haberine aittir; yapılmış dev uçak iddiası yok. Müzik kullanılmadı."
+    }
+  }
+}

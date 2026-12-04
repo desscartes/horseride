@@ -1,0 +1,9 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {discoveryCaption,inspectDiscoveryCaption} from './history-discovery.mjs';
+const ep={id:'gazi-1933-v3',title:'1933 Gazisi',narration:'Dört tayın hikâyesi.',sources:['https://example.com/news#page=5'],tags:['#GaziKoşusu','#Özdemir','#Yunus','#KaracabeyHarası','#AtYarışıTarihi']};
+test('preserves source fragment and Turkish names in the five-tag footer',()=>{const c=discoveryCaption(ep.title+'\n'+ep.sources[0],ep);assert.ok(c.includes('#page=5'));assert.deepEqual(inspectDiscoveryCaption(c,ep).tags,ep.tags)});
+test('blocks under-specified tags, duplicates and generic discovery stuffing',()=>{for(const tags of [[ep.tags[0]], [...ep.tags,'#Altıncı'],[...ep.tags.slice(0,4),ep.tags[0]],[...ep.tags.slice(0,4),'#KEŞFET']])assert.throws(()=>discoveryCaption('Metin',{...ep,tags}))});
+test('an already-prepared manifest cannot bypass current curated tags on retry',()=>{const c=discoveryCaption('Metin',ep);assert.throws(()=>inspectDiscoveryCaption(c,ep,{episodes:{[ep.id]:{tags:['#Ankara',...ep.tags.slice(1)]}}}))});
+test('rejects injected extra hashtags in text but preserves source URL fragments',()=>{assert.throws(()=>discoveryCaption('Metin #Fazladan',ep));assert.doesNotThrow(()=>discoveryCaption('Kaynak '+ep.sources[0],ep))});
+test('curated base-id rules replace old footer without losing source notes',()=>{const rules={episodes:{'gazi-1933':{lead:'Dört tayın Gazisi',notes:'Gerçek gazete belgesidir.',tags:ep.tags}}};const c=discoveryCaption('Eski\n\n#EskiEtiket',ep,rules);assert.ok(c.startsWith('Dört tayın Gazisi'));assert.ok(c.includes('Gerçek gazete belgesidir.'));assert.ok(!c.includes('#EskiEtiket'));assert.ok(c.includes(ep.sources[0]))});
+test('overlong captions are rejected without dropping sources',()=>assert.throws(()=>discoveryCaption('a'.repeat(2200),ep)));

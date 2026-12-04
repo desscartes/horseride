@@ -1,6 +1,7 @@
-import {readFile,writeFile,rename,readdir,mkdir,open,unlink,stat,appendFile} from 'node:fs/promises';
+import {readFile,writeFile,rename,readdir,mkdir,appendFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';import {fileURLToPath} from 'node:url';import {execFile} from 'node:child_process';import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
+import {acquireWatchdogLease} from './watchdog-lease.mjs';
 import {legacyPublications,raceStart} from './instagram-news/daily-scope-plan.mjs';
 const exec=promisify(execFile);
 export const dayAt=now=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
@@ -73,31 +74,30 @@ async function nativeTasks(start){
  const code=start?fixed+"$null=$f.GetTask('HorseRide-Instagram-Agent').Run($null);'started'":fixed+"@('HorseRide-Instagram-Agent','HorseRide-Weekly-Video-Preparation')|ForEach-Object{$t=$f.GetTask($_);@{name=$_.ToString();state=[int]$t.State;lastRun=$t.LastRunTime.ToUniversalTime().ToString('o');lastResult=$t.LastTaskResult;enabled=$t.Enabled}}|ConvertTo-Json -Compress";
  const r=await exec('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',['-NoProfile','-NonInteractive','-Command',code],{windowsHide:true,timeout:15000,maxBuffer:30000});return start?r.stdout.trim():JSON.parse(r.stdout.replace(/^\uFEFF/,''));
 }
-export async function runWatchdog(app='D:/Apps/HorseRide'){
- const maintenance=join(app,'data/maintenance'),root=join(app,'data/instagram'),lock=join(maintenance,'publication-watchdog.lock');await mkdir(maintenance,{recursive:true});let handle;
- try{handle=await open(lock,'wx')}catch(e){if(e.code!=='EEXIST')throw e;if(Date.now()-(await stat(lock)).mtimeMs<2*60000)return {status:'already_running'};await unlink(lock);handle=await open(lock,'wx')}
+export async function runWatchdog(app='D:/Apps/HorseRide',{diagnosticOnly=false}={}){
+ const maintenance=join(app,'data/maintenance'),root=join(app,'data/instagram');await mkdir(maintenance,{recursive:true});let busyReason=null;const lease=await acquireWatchdogLease(join(maintenance,'publication-watchdog-lease.sqlite'),{legacyPath:join(maintenance,'publication-watchdog.lock'),onBusy:reason=>busyReason=reason});if(!lease)return {status:'already_running',reason:busyReason};
  try{
-  const now=Date.now(),day=dayAt(now),[config,program,history,agent,stock]=await Promise.all([maybe(join(root,'agent-config.json')),maybe(join(app,`data/program-cache/${day}.json`)),maybe(join(root,'history-status.json')),maybe(join(root,'agent-status.json')),maybe(join(root,'weekly-stock/status.json'))]);
+  const now=Date.now(),day=dayAt(now),[config,program,history,agent,stock,dailyPolicyValue]=await Promise.all([maybe(join(root,'agent-config.json')),maybe(join(app,`data/program-cache/${day}.json`)),maybe(join(root,'history-status.json')),maybe(join(root,'agent-status.json')),maybe(join(root,'weekly-stock/status.json')),maybe(join(root,'daily-history-policy.json'))]);const dailyPolicy=dailyPolicyValue||{};
   if(!config?.enabled)return {status:'publishing_disabled'};
   const publications=[];for(const d of await readdir(root,{withFileTypes:true})){if(!d.isDirectory()||['media-repo','retired'].includes(d.name))continue;const publication=await maybe(join(root,d.name,'publication.json'));if(publication){const manifest=await maybe(join(root,d.name,'manifest.json'));if(manifest)publications.push({id:d.name,publication,manifest})}}
   const series=await maybe(join(root,'gazi-series/ledger.json'));const nextYear=Math.max(1926,...(series?.episodes||[]).filter(x=>x.status==='published_verified').map(x=>x.year))+1;
   const catalog=await maybe(join(root,'history-catalog.json'));
   const ledger=await maybe(join(root,'native-renderer/motion-use-ledger.json'));
   const used=new Set((ledger?.episodes||[]).flatMap(x=>x.assets||[]));
-  const libraries=[];try{for(const d of await readdir(join(root,'native-renderer/episodes'),{withFileTypes:true})){if(!d.isDirectory())continue;const folder=resolve(root,'native-renderer/episodes',d.name),library=await maybe(join(folder,'motion-library.json'));if(library){
+  const libraries=[];if(!dailyPolicy.enabled)try{for(const d of await readdir(join(root,'native-renderer/episodes'),{withFileTypes:true})){if(!d.isDirectory())continue;const folder=resolve(root,'native-renderer/episodes',d.name),library=await maybe(join(folder,'motion-library.json'));if(library){
    const published=publications.some(p=>p.id==='history-'+d.name&&verified(p.publication));let integrity=false;
    if(!published&&library.reviewed===true){try{const seen=new Set();integrity=Object.keys(library.clips||{}).length>=4;for(const c of Object.values(library.clips||{})){const p=resolve(folder,c.file);if(!p.startsWith(folder+'\\')||!c.sourceId||seen.has(c.sourceId)||used.has(c.sourceId)||used.has(c.sha256))throw Error('Source/path validation failed');seen.add(c.sourceId);if(createHash('sha256').update(await readFile(p)).digest('hex')!==c.sha256)throw Error('Clip hash changed')}}catch{integrity=false}}
    libraries.push({id:d.name,library,published,integrity,episode:catalog?.episodes?.find(e=>e.id===d.name)});
   }}}catch(e){if(e.code!=='ENOENT')throw e}
-  const dailyPolicy=await maybe(join(root,'daily-history-policy.json'))||{},dailyEngine=await maybe(join(maintenance,'daily-history-engine.json'))||{};
+  const dailyEngine=await maybe(join(maintenance,'daily-history-engine.json'))||{};
   const dailyStock=[];const usedEpisodeIds=new Set(publications.filter(p=>verified(p.publication)).map(p=>p.manifest.episodeId));
   for(const entry of await readdir(root,{withFileTypes:true})){if(!entry.isDirectory()||!entry.name.startsWith('history-'))continue;const pack=await maybe(join(root,entry.name,'story-package.json'));if(pack?.sourceReviewed&&pack.editorialStory?.version==='specific-reported-story-v1'&&!usedEpisodeIds.has(pack.id))dailyStock.push(pack.id)}
   const activeHistory=dailyPolicy.enabled&&dailyEngine.day===day?{...history,...dailyEngine}:history||{};
   const rollingStock=await maybe(join(maintenance,'history-rolling-stock.json'))||{};
   const report=deliveryPlan({day,now,program,history:activeHistory,agent:agent||{},stock:stock||{},libraries,config,publications,nextGazi:'gazi-'+nextYear,dailyPolicy,dailyEngine,dailyStock,rollingStock});
-  report.pid=process.pid;report.context=process.argv.find(a=>a.startsWith('--context='))?.slice(10)||'manual';
+  report.pid=process.pid;report.diagnosticOnly=diagnosticOnly;report.lockMechanism='sqlite-os-lock';report.legacyLibrariesSkipped=!!dailyPolicy.enabled;report.context=process.argv.find(a=>a.startsWith('--context='))?.slice(10)||'manual';
   const tomorrow=new Date(Date.parse(day+'T12:00:00+03:00')+86400000).getUTCDay();
-  if(tomorrow===5&&now>=at(day,'12:00:00')&&!libraries.some(x=>x.id==='gazi-'+nextYear&&!x.published&&x.integrity&&x.library.reviewed===true))report.alerts.push({code:'friday_gazi_preflight_missing',severity:'critical',reason:'Yarınki Gazi videosunun incelenmiş sahneleri hazır değil; yayın saatine bırakılmamalı.'});
+  if(!dailyPolicy.enabled&&tomorrow===5&&now>=at(day,'12:00:00')&&!libraries.some(x=>x.id==='gazi-'+nextYear&&!x.published&&x.integrity&&x.library.reviewed===true))report.alerts.push({code:'friday_gazi_preflight_missing',severity:'critical',reason:'Yarınki Gazi videosunun incelenmiş sahneleri hazır değil; yayın saatine bırakılmamalı.'});
   const sourceCandidates=(catalog?.episodes||[]).filter(e=>e.reviewed&&e.sources?.length&&(e.interestingStory||e.id==='gazi-'+nextYear)&&!publications.some(p=>p.id==='history-'+e.id&&verified(p.publication)));
   const usedSourceHashes=new Set();for(const item of publications){if(!verified(item.publication))continue;const evidence=await maybe(join(root,item.id,'context-manifest.json'));for(const a of Object.values(evidence?.assets||{}))if(a.sha256)usedSourceHashes.add(a.sha256)}
   const sourcePacks=[];
@@ -116,7 +116,7 @@ export async function runWatchdog(app='D:/Apps/HorseRide'){
    report.tasks=await nativeTasks(false);const publisher=report.tasks.find(t=>t.name==='HorseRide-Instagram-Agent');
    if(publisher?.state===4&&now-Date.parse(publisher.lastRun)>15*60000)report.alerts.push({code:'publisher_stalled',severity:'critical',reason:'Yayın görevi 15 dakikadan uzun süredir çalışıyor; başka kopya başlatılmadı.'});
    if(publisher?.enabled===false)report.alerts.push({code:'publisher_disabled',severity:'critical',reason:'Windows yayın görevi devre dışı.'});
-   if(recoveryAllowed({state:publisher?.state,lastAttempt:prior.lastAttempt,now,needed:report.recoverPublisher})){
+   if(!diagnosticOnly&&recoveryAllowed({state:publisher?.state,lastAttempt:prior.lastAttempt,now,needed:report.recoverPublisher})){
     prior.lastAttempt=new Date(now).toISOString();await atomic(join(maintenance,'publication-recovery-state.json'),prior);
     report.recovery=await nativeTasks(true); // Same task, existing preflight/locks/freshness checks, never a direct Publish.
    }
@@ -124,7 +124,7 @@ export async function runWatchdog(app='D:/Apps/HorseRide'){
   report.status=report.alerts.length?'attention_required':'healthy';
   const signature=JSON.stringify(report.alerts.map(a=>[a.code,a.subject]));const previous=await maybe(join(maintenance,'publication-watchdog-latest.json'));
   if(signature!==JSON.stringify((previous?.alerts||[]).map(a=>[a.code,a.subject])))await appendFile(join(maintenance,'publication-delivery-events.jsonl'),JSON.stringify({at:report.checkedAt,alerts:report.alerts})+'\n');
-  if(report.alerts.some(a=>a.severity==='critical')&&(!prior.lastNotification||now-Date.parse(prior.lastNotification)>30*60000)){
+  if(!diagnosticOnly&&report.alerts.some(a=>a.severity==='critical')&&(!prior.lastNotification||now-Date.parse(prior.lastNotification)>30*60000)){
    prior.lastNotification=new Date(now).toISOString();
    try{await exec('C:/Windows/System32/msg.exe',['desscartes','/TIME:60','Ganyan Zekası: paylaşım akışında eksik veya engel var. D:\\Apps\\HorseRide\\Paylasim-Durumu.cmd dosyasını açın.'],{timeout:8000,windowsHide:true,maxBuffer:2000});report.localNotification='sent_to_local_windows_session'}catch{report.localNotification='no_reachable_windows_session';}
    await atomic(join(maintenance,'publication-recovery-state.json'),prior);
@@ -133,7 +133,7 @@ export async function runWatchdog(app='D:/Apps/HorseRide'){
   await atomic(join(maintenance,`publication-delivery-${day}.json`),report);await atomic(join(maintenance,'publication-watchdog-latest.json'),report);
   await writeFile(join(maintenance,'publication-alert-current.txt'),report.alerts.length?report.alerts.map(a=>`${a.code}: ${a.subject||''} ${a.reason}`).join('\r\n'):'Beklenen yayınlarda şu an gecikme veya engel yok.','utf8');
   return {status:report.status,contracts:report.rows.length,alerts:report.alerts.length,recovery:report.recovery||null,codexRequired:false};
- }finally{await handle?.close();await unlink(lock).catch(()=>{})}
+ }finally{lease.release()}
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))runWatchdog().then(r=>console.log(JSON.stringify(r))).catch(async e=>{const reason=String(e.message).slice(0,200);console.error(reason);try{await atomic('D:/Apps/HorseRide/data/maintenance/publication-watchdog-failure.json',{at:new Date().toISOString(),status:'failed',reason});await writeFile('D:/Apps/HorseRide/data/maintenance/publication-alert-current.txt','Yayın denetimi çalışamadı: '+reason,'utf8')}catch{}process.exitCode=1});
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))runWatchdog(undefined,{diagnosticOnly:process.argv.includes('--diagnostic-only')}).then(r=>console.log(JSON.stringify(r))).catch(async e=>{const reason=String(e.message).slice(0,200);console.error(reason);try{await atomic('D:/Apps/HorseRide/data/maintenance/publication-watchdog-failure.json',{at:new Date().toISOString(),status:'failed',reason});await writeFile('D:/Apps/HorseRide/data/maintenance/publication-alert-current.txt','Yayın denetimi çalışamadı: '+reason,'utf8')}catch{}process.exitCode=1});
 

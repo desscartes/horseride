@@ -1,4 +1,4 @@
-import{discoveryCaption}from'./history-discovery.mjs';
+import{discoveryCaption,inspectDiscoveryCaption}from'./history-discovery.mjs';
 import{readFile,writeFile,copyFile,open,unlink,readdir}from'node:fs/promises';import{createHash}from'node:crypto';
 import{instagramOwnerActive,instagramProcessIdentity}from'./instagram-owner.mjs';import{readPublicationCadence}from'./instagram-news/cadence.mjs';import{uploadImages,uploadVideo,publish}from'./instagram-agent-io.mjs';import{inspectFinalQuality}from'./history-final-quality.mjs';
 const root='data/instagram',read=async p=>JSON.parse((await readFile(p,'utf8')).replace(/^\uFEFF/,'')),maybe=async p=>{try{return await read(p)}catch(e){if(e.code==='ENOENT')return null;throw e}},hash=async p=>createHash('sha256').update(await readFile(p)).digest('hex');
@@ -22,6 +22,7 @@ const cadence=await readPublicationCadence(root,day,new Date().toISOString(),{..
 const owner=await maybe(root+'/agent.lock');if(owner&&instagramOwnerActive(owner)){console.log('{"status":"publisher_busy"}');process.exit(0)}if(owner)await unlink(root+'/agent.lock');const lock=await open(root+'/agent.lock','wx');await lock.writeFile(JSON.stringify({pid:process.pid,startedAt:instagramProcessIdentity(process.pid)?.start}));await lock.close();
 try{
  let manifest=await maybe(dir+'/manifest.json');if(!manifest){const caption=discoveryCaption(await readFile(dir+'/caption.txt','utf8'),ep,(await maybe(root+'/history-discovery.json'))??{});if(caption.length>2200)throw Error('Caption too long');const[cover]=await uploadImages(id,[dir+'/cover.jpg']),video=await uploadVideo(id,dir+'/reel.mp4');await copyFile(dir+'/cover.jpg',dir+'/image.jpg');manifest={id,date:day,account:'ganyan_zekasi',instagramId:'17841441483231653',kind:'historical_reel',mediaType:'REELS',localImage:'image.jpg',imageSha256:cover.sha256,imageUrl:cover.url,localVideo:'reel.mp4',videoSha256:video.sha256,videoUrl:video.url,caption,voice:voice.voice,storySeries:'gazi',storyYear:ep.year,episodeId:ep.id,sourceUrls:ep.sources,presentationProfile:'verified_gazi_documents'};await writeFile(dir+'/manifest.json',JSON.stringify(manifest,null,2),{flag:'wx'})}
+ const discoveryReview=inspectDiscoveryCaption(manifest.caption,ep,(await maybe(root+'/history-discovery.json'))??{});await writeFile(dir+'/discovery-review.json',JSON.stringify({...discoveryReview,checkedAt:new Date().toISOString(),manifestSha256:await hash(dir+'/manifest.json')},null,2));
  let completed=false;
  if(!prior)await publish(id,'Prepare');
  for(let i=0;i<15;i++){await publish(id,'Publish');const p=await read(dir+'/publication.json');if(p.status==='published_verified'){
